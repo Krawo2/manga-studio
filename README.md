@@ -7,6 +7,9 @@ Sie läuft komplett im Browser und wird über GitHub Pages veröffentlicht. Es g
 ## Funktionen
 
 - **Charaktere** mit Beispielbildern. Claude erstellt daraus ein visuelles Design-Datenblatt, das jedem Panel mitgegeben wird. Der OpenAI-Generator nutzt die Bilder zusätzlich direkt als Referenz.
+- **Bild aus Beschreibung**: Zu jeder Figur zeichnet die Bild-KI ein Referenzblatt aus dem Design-Datenblatt, auch ganz ohne Beispielbild.
+- **Versionen einer Figur**: z. B. als Kind, Erwachsene:r, Alt, weibliche oder männliche Version. Claude beschreibt die Version passend zur Grundfigur. In den Panels wählst du sie als „Name (Version)“ aus.
+- **Universum erkennen**: Spielt die Story in einer bekannten Welt (z. B. Undertale), erkennt Claude das, übernimmt Hinweise zum Look und legt auf Wunsch die bekannten Figuren als Charaktere an.
 - **Story von Hand**: Claude teilt sie in Seiten (1–6 Panels), Kameraeinstellungen und Dialoge auf. Alles bleibt editierbar, auch Layouts (13 Vorlagen), Sprechblasenarten und die Reihenfolge. Jedes Panel kann einzeln neu gezeichnet werden.
 - **Zeichenstile**: Shōnen, Shōjo, Seinen, Gekiga, Chibi, Retro, Bleistift, Webtoon. **Kolorierung**: Schwarz-Weiß mit Rasterfolie, Graustufen, Farbe, Aquarell. **Leserichtung**: japanisch oder westlich.
 - **Cover**: Frontcover, Farbseite/Coverpage, Rückseite mit Klappentext und ein Titelbild pro Kapitel.
@@ -58,7 +61,8 @@ Jeder Push auf `main` baut die App und veröffentlicht sie über `.github/workfl
 
 ```
 src/main.js            Oberfläche
-src/claude.js          Claude: Charakteranalyse, Kapitelplanung (JSON-Schema), Cover-Motive
+src/claude.js          Claude: Charakteranalyse, Versionen, Universum, Kapitelplanung (JSON-Schema), Cover-Motive
+src/cast.js            Figuren und ihre Versionen (Namen, Referenzbilder)
 src/imageProviders.js  Bildgeneratoren (Platzhalter, OpenAI, Stable Diffusion) – leicht erweiterbar
 src/generate.js        Generierungs-Pipeline
 src/compose.js         Seiten/Cover als SVG: Panels, Rahmen, Sprechblasen, Titel
