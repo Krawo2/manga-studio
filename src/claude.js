@@ -1,0 +1,195 @@
+// Alles, was Claude erledigt: Charakteranalyse, Seiten-/Panelplanung, Cover-Prompts.
+// Der API-Schlüssel bleibt in diesem Browser (localStorage) und geht nur an api.anthropic.com.
+import Anthropic from '@anthropic-ai/sdk';
+import { STYLES, COLOR_MODES, SHOTS } from './presets.js';
+import { loadSettings } from './store.js';
+import { blobToBase64 } from './render.js';
+
+export const MODEL = 'claude-opus-5-5';
+
+let client;
+let clientKey;
+function getClient() {
+  const key = loadSettings().anthropicKey;
+  if (!key) throw new Error('Bitte zuerst unter „Einstellungen“ deinen Claude-API-Schlüssel eintragen.');
+  if (!client || clientKey !== key) {
+    client = new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true, maxRetries: 2 });
+    clientKey = key;
+  }
+  return client;
+}
+
+export const isConfigured = () => Boolean(loadSettings().anthropicKey);
+
+// Ein Aufruf mit serverseitigem Fallback bei Ablehnungen (refusal) und optionalem JSON-Schema.
+async function ask({ system, content, schema, effort = 'medium', maxTokens = 16000 }) {
+  // Streaming verhindert HTTP-Timeouts bei langen Planungen; wir brauchen nur das Endergebnis.
+  const response = await getClient().beta.messages.stream({
+    model: MODEL,
+    max_tokens: maxTokens,
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default',
+    output_config: {
+      effort,
+      ...(schema ? { format: { type: 'json_schema', schema } } : {}),
+    },
+    system,
+    messages: [{ role: 'user', content }],
+  }).finalMessage();
+
+  if (response.stop_reason === 'refusal') {
+    throw new Error(`Claude hat die Anfrage abgelehnt: ${response.stop_details?.explanation || 'ohne Begründung'}`);
+  }
+  if (response.stop_reason === 'max_tokens') {
+    throw new Error('Antwort wurde abgeschnitten (zu lang). Bitte Kapitel kürzen oder weniger Seiten anfordern.');
+  }
+  const text = response.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  if (!schema) return text.trim();
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error('Claude hat kein gültiges JSON geliefert.');
+  }
+}
+
+function styleContext(project) {
+  return [
+    `Art style: ${STYLES[project.style]?.prompt}`,
+    `Coloring: ${COLOR_MODES[project.colorMode]?.prompt}`,
+    `Reading direction: ${project.readingDirection === 'rtl' ? 'right-to-left (Japanese)' : 'left-to-right (Western)'}`,
+  ].join('\n');
+}
+
+function characterSheet(project) {
+  if (!project.characters.length) return '(no characters defined)';
+  return project.characters
+    .map((c) => `- ${c.name}: ${c.appearance || c.description || '(no description)'}${c.description && c.appearance ? `\n  Personality/role: ${c.description}` : ''}`)
+    .join('\n');
+}
+
+// --- 1. Charakter aus Beispielbildern beschreiben -------------------------
+
+export async function analyzeCharacter(project, character, images) {
+  const imageBlocks = [];
+  for (const blob of images) {
+    imageBlocks.push({ type: 'image', source: { type: 'base64', media_type: blob.type || 'image/jpeg', data: await blobToBase64(blob) } });
+  }
+  const content = [
+    ...imageBlocks,
+    {
+      type: 'text',
+      text: `These are reference images for the manga character "${character.name}".
+Notes from the author: ${character.description || '(none)'}
+
+Write a precise visual character design sheet in English that an illustrator or image model can use to draw this character consistently in every panel.
+Cover: apparent age, gender presentation, body type and height, face shape, eyes (shape, color), eyebrows, hair (style, length, color, notable strands), skin tone, distinguishing marks, default outfit with colors, accessories, and typical expression/posture.
+Translate the look into the manga style "${STYLES[project.style]?.label}". If the references are photos of real people, describe only a stylized manga character inspired by their general look (hair, clothing, colors), not a likeness.
+Output a single dense paragraph, max 120 words, no headings.`,
+    },
+  ];
+  return ask({ system: 'You are a professional manga character designer.', content, effort: 'low', maxTokens: 4000 });
+}
+
+// --- 2. Kapitel in Seiten und Panels zerlegen -----------------------------
+
+const PLAN_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['pages'],
+  properties: {
+    pages: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['panels'],
+        properties: {
+          panels: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['description', 'shot', 'characters', 'dialogue'],
+              properties: {
+                description: { type: 'string' },
+                shot: { type: 'string', enum: SHOTS },
+                characters: { type: 'array', items: { type: 'string' } },
+                dialogue: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    additionalProperties: false,
+                    required: ['speaker', 'text', 'kind'],
+                    properties: {
+                      speaker: { type: 'string' },
+                      text: { type: 'string' },
+                      kind: { type: 'string', enum: ['speech', 'thought', 'shout', 'narration', 'sfx'] },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+};
+
+export async function planChapter(project, chapter) {
+  const pages = chapter.targetPages || 8;
+  const system = `You are an experienced manga storyboard artist (name artist). You turn prose into manga pages: pacing, panel breakdown, camera angles and lettering.`;
+  const text = `Manga: "${project.title}"
+${styleContext(project)}
+World / setting notes: ${project.worldNotes || '(none)'}
+
+Characters (use exactly these names):
+${characterSheet(project)}
+
+Chapter ${chapter.number}: "${chapter.title}"
+Story written by the author:
+"""
+${chapter.story}
+"""
+
+Break this chapter into about ${pages} manga pages (stay within ±2 pages unless the story clearly needs otherwise).
+Rules:
+- Each page has 1 to 6 panels. Vary panel counts for pacing: dramatic moments get few large panels or a 1-panel splash page, dialogue scenes get more panels.
+- "description": a self-contained ENGLISH image prompt for this panel only: setting, lighting, what each character does, pose, facial expression, camera framing. Mention characters by name and briefly restate their key visual traits (hair, outfit) so the panel can be drawn without other context. Never ask for text, letters, speech bubbles or sound-effect lettering in the image.
+- "shot": camera framing.
+- "characters": names of characters visible in the panel (from the list above; empty for scenery).
+- "dialogue": lettering in ${project.language || 'German'}, short like real manga lines (max ~15 words per bubble, max 3 bubbles per panel). kind=narration for caption boxes (speaker "Erzähler"), sfx for sound effects (speaker "SFX"), thought for inner monologue, shout for yelling.
+- Stay faithful to the author's story; you may add small visual beats, reactions and transitions but no new plot events.
+- Order panels in reading order.`;
+  const result = await ask({ system, content: [{ type: 'text', text }], schema: PLAN_SCHEMA, effort: 'high', maxTokens: 32000 });
+  return result.pages;
+}
+
+// --- 3. Cover, Farbseite, Rückseite, Kapitelbild --------------------------
+
+const COVER_TASKS = {
+  front: 'the FRONT COVER of the manga volume: an iconic, eye-catching key visual featuring the main character(s), portrait orientation, leave the top ~25% relatively calm for the title logo',
+  colorPage: 'the opening COLOR PAGE / cover page inside the volume (the illustrated title page that opens the book): an atmospheric illustration that sets the mood of the series, portrait orientation, leave space at the bottom for the title',
+  back: 'the BACK COVER: a calmer secondary illustration (e.g. side characters, setting, or a quiet moment), portrait orientation, leave the middle third relatively empty for the blurb text',
+  chapter: 'a CHAPTER TITLE PAGE: a dramatic illustration that hints at this chapter\'s central conflict without spoiling the ending, portrait orientation, leave space at the top for the chapter title',
+};
+
+export async function coverPrompt(project, kind, chapter, userIdea) {
+  const storySummary = chapter
+    ? `Chapter ${chapter.number} "${chapter.title}":\n${chapter.story.slice(0, 6000)}`
+    : project.chapters.map((c) => `Chapter ${c.number} "${c.title}": ${c.story.slice(0, 1500)}`).join('\n\n') || '(no chapters yet)';
+  const text = `Manga: "${project.title}"
+${styleContext(project)}
+World notes: ${project.worldNotes || '(none)'}
+Characters:
+${characterSheet(project)}
+
+Story:
+${storySummary}
+
+Author's idea for this image: ${userIdea || '(none, be creative)'}
+
+Write one ENGLISH image-generation prompt (max 150 words) for ${COVER_TASKS[kind]}.
+Describe composition, characters (with their key visual traits), pose, background, lighting and mood. Do not include any text, letters, title or logo in the image itself. Output only the prompt.`;
+  return ask({ system: 'You are an art director for manga volume covers.', content: [{ type: 'text', text }], effort: 'low', maxTokens: 4000 });
+}

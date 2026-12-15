@@ -1,0 +1,549 @@
+// Manga Studio – Oberfläche. Läuft komplett im Browser; Daten liegen in IndexedDB.
+import './style.css';
+import * as store from './store.js';
+import * as gen from './generate.js';
+import * as claude from './claude.js';
+import { STYLES, COLOR_MODES, LAYOUTS, SHOTS, defaultLayout } from './presets.js';
+import { providerInfo } from './imageProviders.js';
+import { pageSvg, coverSvg, chapterTitleSvg } from './compose.js';
+import { hrefResolver, svgToPngBlob, downscale, download } from './render.js';
+import { exportPdf, pageNumber } from './export.js';
+
+const state = { project: null, view: 'settings' };
+const $ = (s) => document.querySelector(s);
+const preview = hrefResolver('preview');
+const embed = hrefResolver('embed');
+
+// --- Helfer ---------------------------------------------------------------
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else if (k === 'value') node.value = v;
+    else if (k === 'checked') node.checked = v;
+    else node.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat(Infinity)) if (c !== null && c !== undefined && c !== false) node.append(c instanceof Node ? c : String(c));
+  return node;
+}
+const options = (obj, selected) => Object.entries(obj).map(([k, v]) => el('option', { value: k, selected: k === selected }, typeof v === 'string' ? v : v.label));
+const labels = (obj) => Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, v.label]));
+const safeName = (s) => String(s).replace(/[\\/:*?"<>|]/g, '').trim() || 'manga';
+
+function toast(text, kind = 'error') {
+  const t = el('div', { class: `job ${kind}` }, text);
+  $('#jobs').append(t);
+  setTimeout(() => t.remove(), kind === 'error' ? 9000 : 3500);
+}
+
+async function guarded(btn, fn) {
+  if (btn) btn.disabled = true;
+  try { await fn(); } catch (e) { console.error(e); toast(e.message || String(e)); } finally { if (btn) btn.disabled = false; }
+}
+
+// Ändert das aktuelle Projekt, speichert und zeichnet neu.
+async function mutate(fn, { rerender = true } = {}) {
+  state.project = await store.updateProject(state.project.id, fn);
+  if (rerender) render();
+}
+
+// Führt eine länger laufende Aufgabe aus und zeigt den Fortschritt unten rechts.
+async function runTask(label, fn) {
+  const bar = el('div', { class: 'indet' });
+  const msg = el('div', {}, 'Startet…');
+  const box = el('div', { class: 'job running' }, el('strong', {}, label), msg, el('div', { class: 'bar' }, bar));
+  $('#jobs').append(box);
+  const progress = ({ done, total, message }) => {
+    if (message) msg.textContent = message;
+    if (total) { bar.className = ''; bar.style.width = `${Math.round(((done || 0) / total) * 100)}%`; }
+  };
+  try {
+    await fn(progress);
+    box.className = 'job done';
+    msg.textContent = 'Fertig';
+    setTimeout(() => box.remove(), 3000);
+  } catch (e) {
+    console.error(e);
+    box.className = 'job error';
+    msg.textContent = e.message || String(e);
+    setTimeout(() => box.remove(), 12000);
+  }
+  await reloadProject();
+}
+
+// --- Projekte -------------------------------------------------------------
+async function loadProjects(selectId) {
+  const list = await store.listProjects();
+  const sel = $('#projectSelect');
+  sel.replaceChildren(...list.map((p) => el('option', { value: p.id, selected: p.id === selectId }, p.title)));
+  if (!list.length) { state.project = null; render(); return; }
+  await openProject(selectId || list[0].id);
+}
+
+async function openProject(id) {
+  state.project = await store.loadProject(id);
+  render();
+}
+
+async function reloadProject() {
+  if (state.project) state.project = await store.loadProject(state.project.id);
+  render();
+}
+
+// --- Navigation -----------------------------------------------------------
+function renderNav() {
+  const nav = $('#nav');
+  const link = (view, text) => el('a', { class: state.view === view ? 'active' : '', onclick: () => { state.view = view; render(); } }, text);
+  if (!state.project) return nav.replaceChildren(el('h4', {}, 'App'), link('keys', '🔑  API-Schlüssel'));
+  nav.replaceChildren(...[
+    el('h4', {}, 'Projekt'),
+    link('settings', '⚙️  Einstellungen & Stil'),
+    link('characters', `👤  Charaktere (${state.project.characters.length})`),
+    link('covers', '📕  Cover & Farbseite'),
+    el('h4', {}, 'Kapitel'),
+    [...state.project.chapters].sort((a, b) => a.number - b.number).map((c) => link(`chapter:${c.id}`, `${c.number}. ${c.title}`)),
+    el('a', { onclick: () => guarded(null, async () => {
+      let id;
+      await mutate((p) => {
+        const number = Math.max(0, ...p.chapters.map((c) => c.number)) + 1;
+        id = store.newId();
+        p.chapters.push({ id, number, title: `Kapitel ${number}`, story: '', targetPages: 8, pages: [], titleImage: { prompt: '', image: null } });
+      }, { rerender: false });
+      state.view = `chapter:${id}`;
+      render();
+    }) }, '＋ Neues Kapitel'),
+    el('h4', {}, 'Fertigstellen'),
+    link('export', '📦  Export & Sicherung'),
+    el('h4', {}, 'App'),
+    link('keys', '🔑  API-Schlüssel'),
+  ].flat());
+}
+
+function renderStatus() {
+  const prov = state.project ? providerInfo()[state.project.imageProvider] : null;
+  $('#status').replaceChildren(
+    claude.isConfigured() ? 'Claude ✓' : el('a', { class: 'warn', onclick: () => { state.view = 'keys'; render(); } }, 'Claude-Schlüssel fehlt'),
+    prov ? ' · ' : '',
+    prov ? (prov.available ? `Bilder: ${prov.label.split('(')[0]}` : el('a', { class: 'warn', onclick: () => { state.view = 'keys'; render(); } }, 'Bildgenerator nicht eingerichtet')) : '',
+  );
+}
+
+function render() {
+  renderNav();
+  renderStatus();
+  const main = $('#main');
+  const [view, arg] = state.view.split(':');
+  if (!state.project && view !== 'keys') {
+    return main.replaceChildren(el('div', { class: 'card' },
+      el('h1', {}, 'Willkommen bei Manga Studio'),
+      el('p', {}, 'Lege oben mit „+ Neues Projekt“ deinen ersten Manga an – oder lade eine Sicherung.'),
+      el('p', { class: 'hint' }, 'Für die KI-Funktionen brauchst du einen Claude-API-Schlüssel und für echte Bilder einen Bildgenerator. Beides trägst du unter „API-Schlüssel“ ein. Ohne Schlüssel kannst du alles mit Platzhalter-Bildern ausprobieren.'),
+      el('button', { class: 'secondary', onclick: () => { state.view = 'keys'; render(); } }, '🔑 API-Schlüssel eintragen'),
+    ));
+  }
+  const views = { settings: viewSettings, characters: viewCharacters, covers: viewCovers, chapter: viewChapter, export: viewExport, keys: viewKeys };
+  const scroll = window.scrollY;
+  main.replaceChildren(...[(views[view] || viewSettings)(arg)].flat(Infinity).filter(Boolean));
+  window.scrollTo(0, scroll);
+}
+
+const field = (label, input) => el('div', {}, el('label', {}, label), input);
+
+// --- API-Schlüssel ----------------------------------------------------------
+function viewKeys() {
+  const s = store.loadSettings();
+  const input = (key, attrs = {}) => el('input', { value: s[key], onchange: (e) => { s[key] = e.target.value.trim(); store.saveSettings(s); renderStatus(); renderNav(); }, ...attrs });
+  return [
+    el('h1', {}, 'API-Schlüssel'),
+    el('p', { class: 'hint' }, 'Die Schlüssel werden nur in diesem Browser gespeichert (localStorage) und direkt an den jeweiligen Anbieter geschickt – nie an GitHub oder einen anderen Server. Auf fremden oder geteilten Geräten solltest du sie nach der Nutzung wieder löschen.'),
+    el('div', { class: 'card' },
+      el('h2', { style: 'margin-top:0' }, 'Claude (Story-Planung, Charakteranalyse, Cover-Motive)'),
+      field('Claude-API-Schlüssel (von platform.claude.com → API Keys)', input('anthropicKey', { type: 'password', placeholder: 'sk-ant-…', autocomplete: 'off' })),
+    ),
+    el('div', { class: 'card' },
+      el('h2', { style: 'margin-top:0' }, 'Bildgenerator'),
+      el('p', { class: 'hint' }, 'Claude kann Bilder verstehen, aber nicht zeichnen. Deshalb brauchst du für echte Panels einen Bildgenerator. Welcher genutzt wird, stellst du pro Projekt unter „Einstellungen & Stil“ ein.'),
+      el('div', { class: 'grid2' },
+        field('OpenAI-API-Schlüssel (platform.openai.com) – nutzt Charakterbilder als Referenz', input('openaiKey', { type: 'password', placeholder: 'sk-…', autocomplete: 'off' })),
+        field('OpenAI-Bildmodell', input('openaiModel')),
+        field('OpenAI-Qualität', el('select', { onchange: (e) => { s.openaiQuality = e.target.value; store.saveSettings(s); } }, options({ low: 'niedrig (günstig)', medium: 'mittel', high: 'hoch (teuer)' }, s.openaiQuality))),
+        field('Stable Diffusion lokal – Adresse (optional)', input('a1111Url', { placeholder: 'http://127.0.0.1:7860' })),
+        field('Panels gleichzeitig zeichnen', input('concurrency', { type: 'number', min: 1, max: 6 })),
+      ),
+      el('p', { class: 'hint', style: 'margin-top:12px' }, `Stable Diffusion (AUTOMATIC1111/Forge) muss mit „--api --cors-allow-origins=${location.origin}“ gestartet werden.`),
+    ),
+  ];
+}
+
+// --- Einstellungen --------------------------------------------------------
+function viewSettings() {
+  const p = state.project;
+  const setField = (key, num) => (e) => guarded(null, () => mutate((pp) => { pp[key] = num ? Number(e.target.value) : e.target.value; }));
+  const bind = (key, tag = 'input', extra = {}) => el(tag, { value: p[key], onchange: setField(key, extra.type === 'number'), ...extra });
+  const select = (key, opts) => el('select', { onchange: setField(key) }, options(opts, p[key]));
+  const providers = Object.fromEntries(Object.entries(providerInfo()).map(([k, v]) => [k, `${v.label}${v.available ? '' : ' – nicht eingerichtet'}`]));
+  return [
+    el('h1', {}, 'Einstellungen & Stil'),
+    el('p', { class: 'hint' }, 'Diese Einstellungen gelten für alle Seiten, Cover und Kapitelbilder des Bandes.'),
+    el('div', { class: 'card grid2' },
+      field('Titel', el('input', { value: p.title, onchange: (e) => guarded(null, async () => { await mutate((pp) => { pp.title = e.target.value; }); await loadProjects(p.id); }) })),
+      field('Autor:in', bind('author')),
+      field('Band-Nr.', bind('volume', 'input', { type: 'number', min: 1 })),
+      field('Sprache der Texte', bind('language')),
+    ),
+    el('div', { class: 'card grid2' },
+      field('Zeichenstil', select('style', labels(STYLES))),
+      field('Kolorierung', select('colorMode', labels(COLOR_MODES))),
+      field('Leserichtung', select('readingDirection', { rtl: 'Rechts → links (japanisch)', ltr: 'Links → rechts (westlich)' })),
+      field('Bildgenerator', select('imageProvider', providers)),
+    ),
+    el('div', { class: 'card' }, field('Welt & Setting (optional) – Ort, Epoche, Stimmung, wiederkehrende Schauplätze', bind('worldNotes', 'textarea'))),
+    el('div', { class: 'row' },
+      el('button', { class: 'danger', onclick: () => guarded(null, async () => {
+        if (!confirm(`Projekt „${p.title}“ wirklich löschen? Alle Bilder gehen verloren.`)) return;
+        await store.deleteProject(p.id);
+        state.view = 'settings';
+        await loadProjects();
+      }) }, 'Projekt löschen'),
+    ),
+  ];
+}
+
+// --- Charaktere -----------------------------------------------------------
+async function saveUploads(files) {
+  const names = [];
+  for (const f of files) {
+    if (!f.type.startsWith('image/')) throw new Error(`Keine Bilddatei: ${f.name}`);
+    names.push(await store.saveImage(await downscale(f)));
+  }
+  return names;
+}
+
+function viewCharacters() {
+  const p = state.project;
+  const nameIn = el('input', { placeholder: 'Name, z. B. Aiko' });
+  const descIn = el('textarea', { placeholder: 'Rolle, Persönlichkeit, Besonderheiten (optional)' });
+  const fileIn = el('input', { type: 'file', accept: 'image/*', multiple: true });
+  return [
+    el('h1', {}, 'Charaktere'),
+    el('p', { class: 'hint' }, 'Lade pro Figur ein oder mehrere Beispielbilder hoch (Skizze, Referenzfoto, Fanart …). Claude erstellt daraus ein Design-Datenblatt, das bei jedem Panel mitgegeben wird. Beim OpenAI-Bildgenerator werden die Bilder zusätzlich direkt als Referenz genutzt.'),
+    el('div', { class: 'card' },
+      el('h2', { style: 'margin-top:0' }, 'Neuer Charakter'),
+      el('div', { class: 'grid2' }, field('Name', nameIn), field('Beispielbilder', fileIn)),
+      el('div', { style: 'margin:12px 0' }, field('Beschreibung', descIn)),
+      el('button', { class: 'primary', onclick: (e) => guarded(e.target, async () => {
+        if (!nameIn.value.trim()) throw new Error('Bitte einen Namen eingeben.');
+        const images = await saveUploads(fileIn.files);
+        const id = store.newId();
+        await mutate((pp) => { pp.characters.push({ id, name: nameIn.value.trim(), description: descIn.value, appearance: '', images }); });
+        if (images.length && claude.isConfigured()) await analyze(id);
+      }) }, 'Charakter anlegen'),
+    ),
+    el('div', { class: 'chars' }, p.characters.map(characterCard)),
+  ];
+}
+
+async function analyze(cid, btn) {
+  await guarded(btn, async () => {
+    const c = state.project.characters.find((x) => x.id === cid);
+    if (!c.images.length) throw new Error('Bitte zuerst ein Beispielbild hochladen.');
+    toast('Claude analysiert die Beispielbilder…', 'running');
+    const blobs = (await Promise.all(c.images.slice(0, 4).map(store.getImage))).filter(Boolean);
+    const appearance = await claude.analyzeCharacter(state.project, c, blobs);
+    await mutate((pp) => { pp.characters.find((x) => x.id === cid).appearance = appearance; });
+  });
+}
+
+function imgTag(name, alt) {
+  const img = el('img', { alt });
+  preview(name).then((url) => { if (url) img.src = url; });
+  return img;
+}
+
+function characterCard(c) {
+  const save = (key) => (e) => guarded(null, () => mutate((pp) => { pp.characters.find((x) => x.id === c.id)[key] = e.target.value; }, { rerender: false }));
+  const fileIn = el('input', { type: 'file', accept: 'image/*', multiple: true, style: 'display:none', onchange: (e) => guarded(null, async () => {
+    const images = await saveUploads(e.target.files);
+    await mutate((pp) => { pp.characters.find((x) => x.id === c.id).images.push(...images); });
+  }) });
+  return el('div', { class: 'card' },
+    el('div', { class: 'row' }, el('input', { value: c.name, onchange: save('name'), style: 'font-weight:700;font-size:16px;flex:1' })),
+    el('div', { class: 'thumbs' },
+      c.images.map((img) => el('div', { class: 'thumb' },
+        imgTag(img, c.name),
+        el('button', { class: 'danger', title: 'Bild entfernen', onclick: () => guarded(null, async () => {
+          await mutate((pp) => { const cc = pp.characters.find((x) => x.id === c.id); cc.images = cc.images.filter((i) => i !== img); });
+          await store.deleteImage(img);
+        }) }, '×'),
+      )),
+      fileIn,
+      el('button', { class: 'secondary small', onclick: () => fileIn.click() }, '+ Bild'),
+    ),
+    el('label', {}, 'Beschreibung (deine Notizen)'),
+    el('textarea', { value: c.description, onchange: save('description') }),
+    el('label', { style: 'margin-top:10px' }, 'Visuelles Design-Datenblatt (für die Bild-KI, Englisch)'),
+    el('textarea', { value: c.appearance, onchange: save('appearance'), placeholder: 'Wird von Claude aus den Beispielbildern erzeugt – oder selbst schreiben.' }),
+    el('div', { class: 'row', style: 'margin-top:10px' },
+      el('button', { class: 'secondary', onclick: (e) => analyze(c.id, e.target) }, '✨ Aus Bildern analysieren'),
+      el('span', { class: 'spacer' }),
+      el('button', { class: 'danger', onclick: () => guarded(null, async () => {
+        if (!confirm(`${c.name} löschen?`)) return;
+        await mutate((pp) => { pp.characters = pp.characters.filter((x) => x.id !== c.id); });
+        for (const img of c.images) await store.deleteImage(img);
+      }) }, 'Löschen'),
+    ),
+  );
+}
+
+// --- Vorschau & PNG ---------------------------------------------------------
+function svgPreview(build) {
+  const box = el('div', { class: 'preview' }, el('div', { style: 'padding:40px;text-align:center;color:#777' }, 'lädt…'));
+  build(preview).then((svg) => { box.innerHTML = svg; }).catch((e) => { box.textContent = e.message; });
+  return box;
+}
+
+async function downloadPng(build, filename) {
+  const blob = await svgToPngBlob(await build(embed));
+  download(blob, `${safeName(filename)}.png`);
+}
+
+// --- Kapitel --------------------------------------------------------------
+function viewChapter(cid) {
+  const ch = state.project.chapters.find((c) => c.id === cid);
+  if (!ch) { state.view = 'settings'; return viewSettings(); }
+  const pid = state.project.id;
+  const save = (key, num) => (e) => guarded(null, async () => {
+    await mutate((pp) => { store.findChapter(pp, cid)[key] = num ? Number(e.target.value) : e.target.value; }, { rerender: false });
+    renderNav();
+  });
+  const story = el('textarea', { class: 'story', value: ch.story, placeholder: 'Schreibe hier die Handlung des Kapitels – als Fließtext, Stichpunkte oder Drehbuch mit Dialogen. Claude teilt sie in Seiten und Panels auf.', onchange: save('story') });
+  const missing = ch.pages.reduce((n, pg) => n + pg.panels.filter((x) => !x.image).length, 0);
+
+  return [
+    el('h1', {}, `Kapitel ${ch.number}: ${ch.title}`),
+    el('div', { class: 'card' },
+      el('div', { class: 'grid2' },
+        field('Kapiteltitel', el('input', { value: ch.title, onchange: save('title') })),
+        field('Kapitelnummer', el('input', { type: 'number', value: ch.number, onchange: save('number', true) })),
+        field('Ziel-Seitenzahl', el('input', { type: 'number', min: 1, max: 60, value: ch.targetPages, onchange: save('targetPages', true) })),
+      ),
+      el('div', { style: 'margin-top:14px' }, field('Story', story)),
+      el('div', { class: 'row', style: 'margin-top:12px' },
+        el('button', { class: 'primary', onclick: (e) => guarded(e.target, async () => {
+          await mutate((pp) => { store.findChapter(pp, cid).story = story.value; }, { rerender: false });
+          if (ch.pages.length && !confirm('Die bestehenden Seiten werden durch eine neue Planung ersetzt. Fortfahren?')) return;
+          const oldImages = ch.pages.flatMap((pg) => pg.panels.map((x) => x.image)).filter(Boolean);
+          await runTask('Kapitel planen', (progress) => gen.planChapter(pid, cid, progress));
+          if (state.project.chapters.find((c) => c.id === cid)?.pages.every((pg) => pg.panels.every((x) => !x.image))) {
+            for (const img of oldImages) await store.deleteImage(img);
+          }
+        }) }, ch.pages.length ? '🔁 Seiten neu planen' : '✨ Seiten mit KI planen'),
+        ch.pages.length ? el('button', { onclick: (e) => guarded(e.target, () => runTask('Panels zeichnen', (progress) => gen.generateChapterImages(pid, cid, { onlyMissing: true }, progress))) }, `🎨 Fehlende Panels zeichnen (${missing})`) : null,
+        ch.pages.length ? el('button', { class: 'secondary', onclick: (e) => guarded(e.target, async () => {
+          if (confirm('Wirklich ALLE Panels dieses Kapitels neu zeichnen?')) await runTask('Panels zeichnen', (progress) => gen.generateChapterImages(pid, cid, { onlyMissing: false }, progress));
+        }) }, 'Alle neu zeichnen') : null,
+        el('span', { class: 'spacer' }),
+        el('button', { class: 'danger', onclick: () => guarded(null, async () => {
+          if (!confirm(`Kapitel „${ch.title}“ löschen?`)) return;
+          state.view = 'settings';
+          await mutate((pp) => { pp.chapters = pp.chapters.filter((c) => c.id !== cid); });
+          const imgs = [ch.titleImage?.image, ...ch.pages.flatMap((pg) => pg.panels.map((x) => x.image))].filter(Boolean);
+          for (const img of imgs) await store.deleteImage(img);
+        }) }, 'Kapitel löschen'),
+      ),
+    ),
+    chapterTitleCard(ch),
+    el('h2', {}, `Seiten (${ch.pages.length})`),
+    ch.pages.length ? null : el('p', { class: 'hint' }, 'Noch keine Seiten. Schreibe die Story und klicke auf „Seiten mit KI planen“ – oder lege Seiten manuell an.'),
+    ch.pages.map((pg, i) => pageEditor(ch, pg, i)),
+    el('button', { class: 'secondary', onclick: () => guarded(null, () => mutate((pp) => {
+      const panel = { id: store.newId(), description: '', shot: 'medium', characters: [], dialogue: [], image: null };
+      store.findChapter(pp, cid).pages.push({ id: store.newId(), layout: defaultLayout(1), panels: [panel] });
+    })) }, '+ Leere Seite hinzufügen'),
+  ];
+}
+
+function chapterTitleCard(ch) {
+  const pid = state.project.id;
+  const idea = el('textarea', { placeholder: 'Idee für das Kapitelbild (optional) – sonst entwirft Claude ein Motiv aus der Story.' });
+  const prompt = el('textarea', { value: ch.titleImage?.prompt || '', placeholder: 'Bild-Prompt (Englisch) – wird von Claude erzeugt, kann angepasst werden.' });
+  const build = (href) => chapterTitleSvg(state.project, ch, href);
+  return el('div', { class: 'card title-card' },
+    ch.titleImage?.image ? svgPreview(build) : el('div', { class: 'preview placeholder' }, 'Kein Kapitelbild'),
+    el('div', {},
+      el('h2', { style: 'margin-top:0' }, 'Kapitel-Titelbild'),
+      field('Idee', idea),
+      el('div', { style: 'margin-top:8px' }, field('Prompt', prompt)),
+      el('div', { class: 'row', style: 'margin-top:10px' },
+        el('button', { class: 'primary', onclick: (e) => guarded(e.target, () => runTask('Kapitelbild', (pr) => gen.generateChapterTitle(pid, ch.id, { idea: idea.value }, pr))) }, '✨ Motiv entwerfen & zeichnen'),
+        el('button', { class: 'secondary', onclick: (e) => guarded(e.target, () => runTask('Kapitelbild', (pr) => gen.generateChapterTitle(pid, ch.id, { prompt: prompt.value }, pr))) }, 'Mit diesem Prompt zeichnen'),
+        ch.titleImage?.image ? el('button', { class: 'secondary', onclick: (e) => guarded(e.target, () => downloadPng(build, `${state.project.title} - Kapitel ${ch.number}`)) }, 'PNG') : null,
+      ),
+    ),
+  );
+}
+
+function pageEditor(ch, page, index) {
+  const pid = state.project.id;
+  const draft = structuredClone(page);
+  const chars = state.project.characters.map((c) => c.name);
+  const layouts = Object.fromEntries(Object.entries(LAYOUTS).filter(([, l]) => l.panels === draft.panels.length));
+  const save = () => mutate((pp) => {
+    const pg = store.findChapter(pp, ch.id).pages.find((x) => x.id === page.id);
+    pg.panels = draft.panels.slice(0, 6).map((pn) => ({ ...pn, id: pn.id || store.newId(), shot: SHOTS.includes(pn.shot) ? pn.shot : 'medium' }));
+    const ok = (l) => LAYOUTS[l]?.panels === pg.panels.length;
+    pg.layout = ok(draft.layout) ? draft.layout : defaultLayout(pg.panels.length);
+  });
+  const move = (delta) => guarded(null, () => mutate((pp) => {
+    const pages = store.findChapter(pp, ch.id).pages;
+    const i = pages.findIndex((x) => x.id === page.id);
+    const j = Math.max(0, Math.min(pages.length - 1, i + delta));
+    pages.splice(j, 0, ...pages.splice(i, 1));
+  }));
+  const build = (href) => pageSvg(state.project, page, href, pageNumber(state.project, page.id));
+
+  const panelEditor = (pn, i) => el('div', { class: 'panel-ed' },
+    el('div', { class: 'panel-head' },
+      `Panel ${i + 1}`,
+      pn.image ? '' : el('span', { style: 'color:#b55;font-weight:500' }, '· ohne Bild'),
+      el('span', { class: 'spacer' }),
+      el('select', { style: 'width:auto', onchange: (e) => { pn.shot = e.target.value; } }, SHOTS.map((s) => el('option', { value: s, selected: s === pn.shot }, s))),
+      pn.id ? el('button', { class: 'small', title: 'Panel neu zeichnen', onclick: (e) => guarded(e.target, async () => {
+        await save();
+        await runTask('Panel zeichnen', async (progress) => { progress({ total: 1, message: 'Panel wird gezeichnet…' }); await gen.generatePanel(pid, ch.id, page.id, pn.id); });
+      }) }, '🎨 zeichnen') : null,
+      draft.panels.length > 1 ? el('button', { class: 'small danger', title: 'Panel entfernen', onclick: () => guarded(null, async () => {
+        const [removed] = draft.panels.splice(i, 1);
+        await save();
+        if (removed.image) await store.deleteImage(removed.image);
+      }) }, '×') : null,
+    ),
+    el('textarea', { value: pn.description, placeholder: 'Bildbeschreibung (Englisch empfohlen): Ort, Aktion, Pose, Mimik, Licht …', oninput: (e) => { pn.description = e.target.value; } }),
+    el('div', { style: 'margin:6px 0' }, chars.map((n) => el('label', { class: 'chk' },
+      el('input', { type: 'checkbox', checked: pn.characters.includes(n), onchange: (e) => { pn.characters = e.target.checked ? [...pn.characters, n] : pn.characters.filter((x) => x !== n); } }), n))),
+    pn.dialogue.map((d, di) => el('div', { class: 'dlg' },
+      el('input', { value: d.speaker, placeholder: 'Sprecher', oninput: (e) => { d.speaker = e.target.value; } }),
+      el('select', { onchange: (e) => { d.kind = e.target.value; } }, options({ speech: 'Sprechblase', thought: 'Gedanke', shout: 'Schrei', narration: 'Erzähltext', sfx: 'Soundeffekt' }, d.kind)),
+      el('input', { value: d.text, placeholder: 'Text', oninput: (e) => { d.text = e.target.value; } }),
+      el('button', { class: 'small danger', onclick: (e) => { pn.dialogue.splice(di, 1); e.target.parentElement.remove(); } }, '×'),
+    )),
+    el('button', { class: 'small secondary', onclick: () => guarded(null, async () => { pn.dialogue.push({ speaker: chars[0] || '', text: '', kind: 'speech' }); await save(); }) }, '+ Text'),
+  );
+
+  return el('div', { class: 'page' },
+    svgPreview(build),
+    el('div', {},
+      el('div', { class: 'row', style: 'margin-bottom:10px' },
+        el('strong', {}, `Seite ${index + 1}`),
+        el('select', { style: 'width:auto', onchange: (e) => { draft.layout = e.target.value; guarded(null, save); } }, options(layouts, draft.layout)),
+        el('span', { class: 'spacer' }),
+        el('button', { class: 'small secondary', title: 'nach oben', onclick: () => move(-1) }, '↑'),
+        el('button', { class: 'small secondary', title: 'nach unten', onclick: () => move(1) }, '↓'),
+        el('button', { class: 'small secondary', onclick: (e) => guarded(e.target, () => downloadPng(build, `${state.project.title} - Seite ${pageNumber(state.project, page.id)}`)) }, 'PNG'),
+        el('button', { class: 'small danger', onclick: () => guarded(null, async () => {
+          if (!confirm(`Seite ${index + 1} löschen?`)) return;
+          await mutate((pp) => { const c = store.findChapter(pp, ch.id); c.pages = c.pages.filter((x) => x.id !== page.id); });
+          for (const pn of page.panels) if (pn.image) await store.deleteImage(pn.image);
+        }) }, 'Seite löschen'),
+      ),
+      draft.panels.map(panelEditor),
+      el('div', { class: 'row end' },
+        draft.panels.length < 6 ? el('button', { class: 'secondary', onclick: () => guarded(null, async () => {
+          draft.panels.push({ id: store.newId(), description: '', shot: 'medium', characters: [], dialogue: [], image: null });
+          await save();
+        }) }, '+ Panel') : null,
+        el('button', { class: 'primary', onclick: (e) => guarded(e.target, save) }, 'Änderungen speichern'),
+      ),
+    ),
+  );
+}
+
+// --- Cover ----------------------------------------------------------------
+function viewCovers() {
+  const p = state.project;
+  const kinds = {
+    front: ['Frontcover', 'Das Titelbild des Bandes mit Titel, Bandnummer und Autor:in.'],
+    colorPage: ['Farbseite / Coverpage', 'Die illustrierte Titelseite am Anfang des Bandes.'],
+    back: ['Rückseite', 'Rückcover mit Klappentext.'],
+  };
+  return [
+    el('h1', {}, 'Cover & Farbseite'),
+    el('p', { class: 'hint' }, 'Titel und Texte werden automatisch über das Bild gesetzt – die Bild-KI zeichnet nur die Illustration. Kapitel-Titelbilder findest du in den jeweiligen Kapiteln.'),
+    el('div', { class: 'covers' }, Object.entries(kinds).map(([kind, [title, hint]]) => {
+      const c = p.covers[kind];
+      const idea = el('textarea', { placeholder: 'Deine Idee (optional)' });
+      const prompt = el('textarea', { value: c.prompt, placeholder: 'Bild-Prompt (Englisch)', onchange: (e) => guarded(null, () => mutate((pp) => { pp.covers[kind].prompt = e.target.value; }, { rerender: false })) });
+      const build = (href) => coverSvg(state.project, kind, href);
+      return el('div', { class: 'card' },
+        el('h2', { style: 'margin-top:0' }, title),
+        el('p', { class: 'hint' }, hint),
+        svgPreview(build),
+        kind === 'back' ? field('Klappentext', el('textarea', { value: c.blurb, onchange: (e) => guarded(null, () => mutate((pp) => { pp.covers.back.blurb = e.target.value; })) })) : null,
+        el('div', { style: 'margin-top:8px' }, field('Idee', idea)),
+        el('div', { style: 'margin-top:8px' }, field('Prompt', prompt)),
+        el('div', { class: 'row', style: 'margin-top:10px' },
+          el('button', { class: 'primary', onclick: (e) => guarded(e.target, () => runTask('Cover', (pr) => gen.generateCover(p.id, kind, { idea: idea.value }, pr))) }, '✨ Entwerfen & zeichnen'),
+          el('button', { class: 'secondary', onclick: (e) => guarded(e.target, () => runTask('Cover', (pr) => gen.generateCover(p.id, kind, { prompt: prompt.value }, pr))) }, 'Prompt zeichnen'),
+          c.image ? el('button', { class: 'secondary', onclick: (e) => guarded(e.target, () => downloadPng(build, `${p.title} - ${title}`)) }, 'PNG') : null,
+        ),
+      );
+    })),
+  ];
+}
+
+// --- Export & Sicherung ----------------------------------------------------
+function viewExport() {
+  const p = state.project;
+  const pages = p.chapters.reduce((n, c) => n + c.pages.length, 0);
+  const missing = p.chapters.reduce((n, c) => n + c.pages.reduce((m, pg) => m + pg.panels.filter((x) => !x.image).length, 0), 0);
+  const check = (ok, text) => el('li', {}, ok ? '✅ ' : '⬜ ', text);
+  return [
+    el('h1', {}, 'Export & Sicherung'),
+    el('div', { class: 'card' },
+      el('h2', { style: 'margin-top:0' }, 'Band als PDF'),
+      el('ul', {},
+        check(p.covers.front.image, 'Frontcover'),
+        check(p.covers.colorPage.image, 'Farbseite'),
+        p.chapters.map((c) => check(c.titleImage?.image, `Kapitelbild „${c.title}“`)),
+        check(pages > 0 && missing === 0, `${pages} Manga-Seiten${missing ? ` (${missing} Panels ohne Bild)` : ''}`),
+        check(p.covers.back.image, 'Rückseite'),
+      ),
+      el('p', { class: 'hint' }, 'Fehlende Cover werden übersprungen, Panels ohne Bild erscheinen als graue Fläche.'),
+      el('button', { class: 'primary', onclick: (e) => guarded(e.target, () => runTask('PDF-Export', async (progress) => {
+        const pdf = await exportPdf(p, progress);
+        download(pdf, `${safeName(p.title)} - Band ${p.volume}.pdf`);
+      })) }, '📥 Band als PDF herunterladen'),
+    ),
+    el('div', { class: 'card' },
+      el('h2', { style: 'margin-top:0' }, 'Sicherung'),
+      el('p', { class: 'hint' }, 'Deine Projekte liegen nur in diesem Browser. Lade regelmäßig eine Sicherung herunter – damit kannst du das Projekt auch auf einem anderen Gerät öffnen. Wenn du die Browserdaten löschst, ist das Projekt sonst weg.'),
+      el('button', { class: 'secondary', onclick: (e) => guarded(e.target, async () => download(await store.exportBackup(p.id), `${safeName(p.title)}.manga.json`)) }, '💾 Projekt sichern'),
+    ),
+  ];
+}
+
+// --- Start ----------------------------------------------------------------
+$('#projectSelect').addEventListener('change', (e) => { state.view = 'settings'; openProject(e.target.value); });
+$('#newProject').addEventListener('click', () => guarded(null, async () => {
+  const title = prompt('Titel des neuen Manga:', 'Mein Manga');
+  if (!title) return;
+  const p = store.blankProject(title);
+  if (store.loadSettings().openaiKey) p.imageProvider = 'openai';
+  await store.saveProject(p);
+  state.view = 'settings';
+  await loadProjects(p.id);
+}));
+$('#importFile').addEventListener('change', (e) => guarded(null, async () => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const p = await store.importBackup(file);
+  e.target.value = '';
+  state.view = 'settings';
+  await loadProjects(p.id);
+  toast(`„${p.title}“ geladen`, 'done');
+}));
+$('#importBtn').addEventListener('click', () => $('#importFile').click());
+
+navigator.storage?.persist?.(); // Browser bitten, die Daten nicht automatisch zu löschen
+await loadProjects();

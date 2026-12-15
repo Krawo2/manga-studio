@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Manga Studio</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>漫</text></svg>">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">漫画 <span>Manga Studio</span></div>
+    <select id="projectSelect" aria-label="Projekt wählen"></select>
+    <button id="newProject" class="secondary">+ Neues Projekt</button>
+    <button id="importBtn" class="secondary">Sicherung laden</button>
+    <input id="importFile" type="file" accept=".json,application/json" hidden>
+    <div id="status" class="status"></div>
+  </header>
+  <div class="layout">
+    <nav id="nav"></nav>
+    <main id="main"></main>
+  </div>
+  <div id="jobs"></div>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

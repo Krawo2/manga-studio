@@ -1,0 +1,21 @@
+{
+  "name": "manga-studio",
+  "private": true,
+  "version": "0.1.0",
+  "description": "KI-gestützter Manga-Generator (läuft komplett im Browser)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0",
+    "pdf-lib": "^1.17.1"
+  },
+  "devDependencies": {
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}
