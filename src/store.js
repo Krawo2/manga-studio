@@ -178,6 +178,7 @@ export async function importBackup(file) {
     for (const pg of ch.pages) for (const pn of pg.panels) pn.image = map(pn.image);
   }
   for (const c of Object.values(p.covers)) c.image = map(c.image);
+  p.aiImages = (p.aiImages || []).map(map).filter(Boolean);
   const existing = await listProjects();
   if (existing.some((e) => e.id === p.id)) p.id = newId();
   return saveProject(p);

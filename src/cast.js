@@ -59,3 +59,16 @@ export function renameInPanels(project, oldName, newName) {
     }
   }
 }
+
+// Stil-Vorbilder: je ein Beispielbild der ANDEREN Charaktere, damit neue KI-Bilder
+// denselben Zeichenstil treffen. Hochgeladene Beispielbilder haben Vorrang vor KI-Bildern.
+export function styleExampleIds(project, excludeCharacterIds = [], max = 3) {
+  if (project.styleFromOthers === false) return [];
+  const ai = new Set(project.aiImages || []);
+  const others = project.characters.filter((c) => !excludeCharacterIds.includes(c.id));
+  const pick = (allowAi) => others
+    .map((c) => [...c.images, ...(c.variants || []).flatMap((v) => v.images || [])].find((img) => allowAi || !ai.has(img)))
+    .filter(Boolean);
+  const uploaded = pick(false);
+  return (uploaded.length ? uploaded : pick(true)).slice(0, max);
+}

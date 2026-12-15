@@ -267,6 +267,12 @@ function viewSettings() {
       field('Leserichtung', select('readingDirection', { rtl: 'Rechts → links (japanisch)', ltr: 'Links → rechts (westlich)' })),
       field('Bildgenerator', select('imageProvider', providers)),
     ),
+    el('div', { class: 'card' },
+      el('label', { class: 'pick' },
+        el('input', { type: 'checkbox', checked: p.styleFromOthers !== false, onchange: (e) => guarded(null, () => mutate((pp) => { pp.styleFromOthers = e.target.checked; }, { rerender: false })) }),
+        el('span', {}, el('strong', {}, 'Einheitlicher Zeichenstil: '), 'KI-Bilder nehmen sich ein Beispiel an den Beispielbildern der anderen Charaktere (Strich, Schattierung, Proportionen, Augen, Farben). Hochgeladene Bilder haben Vorrang vor KI-gezeichneten. Wirkt beim OpenAI-Bildgenerator.'),
+      ),
+    ),
     el('div', { class: 'card' }, field('Welt & Setting (optional) – Ort, Epoche, Stimmung, wiederkehrende Schauplätze', bind('worldNotes', 'textarea'))),
     universeCard(),
     el('div', { class: 'row' },
@@ -364,6 +370,17 @@ async function saveUploads(files) {
   return names;
 }
 
+function styleHint(p) {
+  if (p.styleFromOthers === false || !p.characters.some((c) => c.images.length)) return null;
+  const ai = new Set(p.aiImages || []);
+  const uploaded = p.characters.filter((c) => c.images.some((i) => !ai.has(i))).map((c) => c.name);
+  const names = uploaded.length ? uploaded : p.characters.filter((c) => c.images.length).map((c) => c.name);
+  const text = p.imageProvider === 'openai'
+    ? `🎨 Neue KI-Bilder übernehmen den Zeichenstil von: ${names.slice(0, 3).join(', ')}. (Abschalten unter „Einstellungen & Stil“.)`
+    : '🎨 Mit dem OpenAI-Bildgenerator übernehmen neue KI-Bilder den Zeichenstil der Beispielbilder der anderen Charaktere.';
+  return el('p', { class: 'hint small' }, text);
+}
+
 function viewCharacters() {
   const p = state.project;
   const nameIn = el('input', { placeholder: 'Name, z. B. Aiko' });
@@ -372,6 +389,7 @@ function viewCharacters() {
   return [
     el('h1', {}, 'Charaktere'),
     el('p', { class: 'hint' }, 'Lade pro Figur ein oder mehrere Beispielbilder hoch (Skizze, Referenzfoto, Fanart …). Claude erstellt daraus ein Design-Datenblatt, das bei jedem Panel mitgegeben wird. Beim OpenAI-Bildgenerator werden die Bilder zusätzlich direkt als Referenz genutzt.'),
+    styleHint(p),
     el('div', { class: 'card' },
       el('h2', { style: 'margin-top:0' }, 'Neuer Charakter'),
       el('div', { class: 'grid2' }, field('Name', nameIn), field('Beispielbilder', fileIn)),

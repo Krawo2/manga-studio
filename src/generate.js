@@ -4,7 +4,7 @@ import { updateProject, loadProject, saveImage, getImage, deleteImage, findChapt
 import { getProvider } from './imageProviders.js';
 import * as claude from './claude.js';
 import { normalizePages } from './plan.js';
-import { resolveCast } from './cast.js';
+import { resolveCast, styleExampleIds } from './cast.js';
 
 const noop = () => {};
 
@@ -37,6 +37,15 @@ async function referenceImages(project, characterNames) {
   return refs.slice(0, 8);
 }
 
+async function blobs(ids) {
+  const out = [];
+  for (const id of ids) {
+    const blob = await getImage(id);
+    if (blob) out.push(blob);
+  }
+  return out;
+}
+
 function targetSize(w, h) {
   const s = 1024 / Math.max(w, h);
   return { width: Math.round(w * s), height: Math.round(h * s) };
@@ -44,13 +53,17 @@ function targetSize(w, h) {
 
 async function renderImage(project, { prompt, characters, width, height, seedText }) {
   const provider = getProvider(project.imageProvider);
-  const references = project.imageProvider === 'openai' ? await referenceImages(project, characters) : [];
+  const openai = project.imageProvider === 'openai';
+  const references = openai ? await referenceImages(project, characters) : [];
+  const inPanel = resolveCast(project, characters).map((e) => e.character.id);
+  const styleReferences = openai ? (await blobs(styleExampleIds(project, inPanel))).slice(0, Math.max(0, 8 - references.length)) : [];
   const blob = await provider.generate({
     prompt,
     negative: negativePrompt(project),
     width,
     height,
     references,
+    styleReferences,
     color: project.colorMode === 'color' || project.colorMode === 'watercolor',
     seedText,
   });
@@ -184,19 +197,18 @@ export async function generateCharacterImage(projectId, characterId, variantId =
   const prompt = `${STYLES[project.style].prompt}, ${COLOR_MODES[project.colorMode].prompt}. Character reference sheet of ${entry.key}: ${entry.appearance}. Full body, standing, front view, neutral expression, plain light background, single character only.${project.universe?.name ? ` Character from the world of ${project.universe.name}.` : ''} ${NO_TEXT}.`;
   // Versionen bekommen die Bilder des Grundcharakters als Referenz → gleiches Gesicht/Farben
   const provider = getProvider(project.imageProvider);
-  const refs = [];
-  if (project.imageProvider === 'openai') {
-    for (const img of (v ? c.images : []).slice(0, 2)) {
-      const blob = await getImage(img);
-      if (blob) refs.push(blob);
-    }
-  }
+  // Stil-Vorbilder: Beispielbilder der anderen Charaktere → gleicher Zeichenstil im ganzen Band
+  const openai = project.imageProvider === 'openai';
+  const refs = openai && v ? await blobs(c.images.slice(0, 2)) : [];
+  const styleRefs = openai ? await blobs(styleExampleIds(project, [c.id])) : [];
+  if (styleRefs.length) progress({ message: `Charakterbild wird gezeichnet (Stil nach ${styleRefs.length} anderen Figur(en))…` });
   const blob = await provider.generate({
     prompt,
     negative: negativePrompt(project),
     width: 724,
     height: 1024,
     references: refs,
+    styleReferences: styleRefs,
     color: project.colorMode === 'color' || project.colorMode === 'watercolor',
     seedText: `${entry.key}${Date.now()}`,
   });
@@ -205,6 +217,7 @@ export async function generateCharacterImage(projectId, characterId, variantId =
     const cc = p.characters.find((x) => x.id === characterId);
     const target = variantId ? (cc.variants || []).find((x) => x.id === variantId) : cc;
     target.images = [...(target.images || []), image];
+    p.aiImages = [...(p.aiImages || []), image];
   });
   return image;
 }

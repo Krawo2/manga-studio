@@ -8,6 +8,7 @@ Sie läuft komplett im Browser und wird über GitHub Pages veröffentlicht. Es g
 
 - **Charaktere** mit Beispielbildern. Claude erstellt daraus ein visuelles Design-Datenblatt, das jedem Panel mitgegeben wird. Der OpenAI-Generator nutzt die Bilder zusätzlich direkt als Referenz.
 - **Bild aus Beschreibung**: Zu jeder Figur zeichnet die Bild-KI ein Referenzblatt aus dem Design-Datenblatt, auch ganz ohne Beispielbild.
+- **Einheitlicher Zeichenstil**: Neue KI-Bilder nehmen sich ein Beispiel an den Beispielbildern der anderen Charaktere (Strich, Schattierung, Proportionen). Hochgeladene Bilder haben Vorrang; abschaltbar unter „Einstellungen & Stil“. Wirkt mit dem OpenAI-Bildgenerator.
 - **Versionen einer Figur**: z. B. als Kind, Erwachsene:r, Alt, weibliche oder männliche Version. Claude beschreibt die Version passend zur Grundfigur. In den Panels wählst du sie als „Name (Version)“ aus.
 - **Universum erkennen**: Spielt die Story in einer bekannten Welt (z. B. Undertale), erkennt Claude das, übernimmt Hinweise zum Look und legt auf Wunsch die bekannten Figuren als Charaktere an.
 - **Story von Hand**: Claude teilt sie in Seiten (1–6 Panels), Kameraeinstellungen und Dialoge auf. Alles bleibt editierbar, auch Layouts (13 Vorlagen), Sprechblasenarten und die Reihenfolge. Jedes Panel kann einzeln neu gezeichnet werden.

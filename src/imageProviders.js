@@ -1,5 +1,6 @@
 // Austauschbare Bildgeneratoren. Jeder bekommt
-//   { prompt, negative, width, height, references: Blob[], color, seedText }
+//   { prompt, negative, width, height, references: Blob[], styleReferences: Blob[], color, seedText }
+//   references = Charakter-Vorlagen, styleReferences = nur Zeichenstil (andere Figuren)
 // und liefert einen Bild-Blob zurück. Alle laufen direkt aus dem Browser.
 import { loadSettings } from './store.js';
 import { svgToPngBlob } from './render.js';
@@ -63,22 +64,34 @@ function openaiSize(width, height) {
   return '1024x1024';
 }
 
+function referenceInstructions(nChars, nStyles) {
+  const parts = [];
+  if (nChars) parts.push(`Image${nChars > 1 ? `s 1-${nChars}` : ' 1'}: character design references. Keep these characters' face, hair, colors and outfit.`);
+  if (nStyles) {
+    const a = nChars + 1, b = nChars + nStyles;
+    parts.push(`Image${nStyles > 1 ? `s ${a}-${b}` : ` ${a}`}: art style examples from the same manga showing OTHER characters. Match their drawing style exactly (line work, shading, proportions, eye style, coloring), but do NOT draw those characters unless the prompt names them.`);
+  }
+  return `${parts.join('\n')}\nDraw a completely new image:\n`;
+}
+
 const openai = {
   label: 'OpenAI Bild-API (gpt-image, mit Referenzbildern)',
   available: () => Boolean(loadSettings().openaiKey),
-  async generate({ prompt, width, height, references = [] }) {
+  async generate({ prompt, width, height, references = [], styleReferences = [] }) {
     const s = loadSettings();
     const size = openaiSize(width, height);
     const headers = { Authorization: `Bearer ${s.openaiKey}` };
     let res;
-    if (references.length) {
-      // Edit-Endpunkt mit mehreren Referenzbildern → konsistente Charaktere.
+    const chars = references.slice(0, 8);
+    const styles = styleReferences.slice(0, 8 - chars.length);
+    if (chars.length || styles.length) {
+      // Edit-Endpunkt mit mehreren Referenzbildern → konsistente Charaktere und einheitlicher Stil.
       const form = new FormData();
       form.append('model', s.openaiModel);
-      form.append('prompt', `Use the attached reference images ONLY as character design references (face, hair, outfit). Draw a completely new scene:\n${prompt}`);
+      form.append('prompt', referenceInstructions(chars.length, styles.length) + prompt);
       form.append('size', size);
       form.append('quality', s.openaiQuality);
-      references.slice(0, 8).forEach((blob, i) => {
+      [...chars, ...styles].forEach((blob, i) => {
         const type = blob.type || 'image/png';
         form.append('image[]', blob, `ref${i}.${type.split('/')[1]}`);
       });

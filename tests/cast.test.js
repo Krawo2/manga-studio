@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { castList, resolveCast, renameInPanels } from '../src/cast.js';
+import { castList, resolveCast, renameInPanels, styleExampleIds } from '../src/cast.js';
 import { parseUniverseAnswer } from '../src/plan.js';
 
 const project = {
@@ -46,5 +46,30 @@ describe('Universum-Antwort', () => {
   it('originale Welt ohne Universum', () => {
     const u = parseUniverseAnswer('{"universe":"","summary":"Eigene Welt","notes":"x","characters":[]}');
     expect(u.confidence).toBe('none');
+  });
+});
+
+describe('styleExampleIds', () => {
+  const proj = (extra = {}) => ({
+    characters: [
+      { id: 'a', name: 'A', images: ['a-ai', 'a-up'], variants: [] },
+      { id: 'b', name: 'B', images: ['b-up'], variants: [] },
+      { id: 'c', name: 'C', images: [], variants: [{ id: 'v', label: 'Kind', images: ['c-kid'] }] },
+      { id: 'd', name: 'D', images: [], variants: [] },
+    ],
+    aiImages: ['a-ai'],
+    ...extra,
+  });
+  it('nimmt je ein hochgeladenes Bild der anderen Figuren', () => {
+    expect(styleExampleIds(proj(), ['d'])).toEqual(['a-up', 'b-up', 'c-kid']);
+    expect(styleExampleIds(proj(), ['a'])).toEqual(['b-up', 'c-kid']);
+  });
+  it('fällt auf KI-Bilder zurück, wenn nichts hochgeladen ist', () => {
+    const p = proj({ aiImages: ['a-ai', 'a-up', 'b-up', 'c-kid'] });
+    expect(styleExampleIds(p, ['b'])).toEqual(['a-ai', 'c-kid']);
+  });
+  it('lässt sich abschalten und begrenzen', () => {
+    expect(styleExampleIds(proj({ styleFromOthers: false }), [])).toEqual([]);
+    expect(styleExampleIds(proj(), [], 1)).toEqual(['a-up']);
   });
 });
