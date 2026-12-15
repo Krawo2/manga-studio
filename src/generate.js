@@ -4,6 +4,7 @@ import { updateProject, loadProject, saveImage, getImage, deleteImage, findChapt
 import { getProvider } from './imageProviders.js';
 import * as claude from './claude.js';
 import { normalizePages } from './plan.js';
+import { resolveCast } from './cast.js';
 
 const noop = () => {};
 
@@ -16,28 +17,24 @@ function negativePrompt(project) {
   return project.colorMode === 'bw' || project.colorMode === 'grayscale' ? `${base}, color, colorful` : base;
 }
 
-function charactersIn(project, names) {
-  const wanted = new Set((names || []).map((n) => n.trim().toLowerCase()));
-  return project.characters.filter((c) => wanted.has(c.name.trim().toLowerCase()));
-}
-
 export function buildPrompt(project, description, characterNames, shot) {
-  const chars = charactersIn(project, characterNames);
-  const charText = chars.length
-    ? ' Character designs (keep consistent): ' + chars.map((c) => `${c.name}: ${c.appearance || c.description}`).join(' | ')
+  const cast = resolveCast(project, characterNames);
+  const charText = cast.length
+    ? ' Character designs (keep consistent): ' + cast.map((e) => `${e.key}: ${e.appearance}`).join(' | ')
     : '';
-  return `${STYLES[project.style].prompt}, ${COLOR_MODES[project.colorMode].prompt}. ${shot ? `Camera: ${shot} shot. ` : ''}${description}.${charText} ${NO_TEXT}.`;
+  const world = project.universe?.name ? ` Setting: the world of ${project.universe.name}${project.universe.notes ? ` (${project.universe.notes})` : ''}.` : '';
+  return `${STYLES[project.style].prompt}, ${COLOR_MODES[project.colorMode].prompt}. ${shot ? `Camera: ${shot} shot. ` : ''}${description}.${charText}${world} ${NO_TEXT}.`;
 }
 
 async function referenceImages(project, characterNames) {
   const refs = [];
-  for (const c of charactersIn(project, characterNames)) {
-    for (const img of c.images.slice(0, 2)) {
+  for (const e of resolveCast(project, characterNames)) {
+    for (const img of e.images.slice(0, 2)) {
       const blob = await getImage(img);
       if (blob) refs.push(blob);
     }
   }
-  return refs;
+  return refs.slice(0, 8);
 }
 
 function targetSize(w, h) {
@@ -171,4 +168,43 @@ export async function generateChapterTitle(projectId, chapterId, { idea, prompt:
     findChapter(p, chapterId).titleImage = { prompt, image };
   });
   if (old) await deleteImage(old);
+}
+
+// --- Charakterbild aus der Beschreibung --------------------------------------
+// Zeichnet ein Referenzbild (ganze Figur, neutraler Hintergrund) und hängt es
+// an den Charakter bzw. an die Version an. Es dient danach als Bildreferenz.
+export async function generateCharacterImage(projectId, characterId, variantId = null, progress = noop) {
+  const project = await loadProject(projectId);
+  const c = project.characters.find((x) => x.id === characterId);
+  if (!c) throw new Error('Charakter nicht gefunden');
+  const v = variantId ? (c.variants || []).find((x) => x.id === variantId) : null;
+  const [entry] = resolveCast(project, [v ? `${c.name} (${v.label})` : c.name]);
+  if (!entry?.appearance?.trim()) throw new Error('Bitte zuerst eine Beschreibung (Design-Datenblatt) eintragen oder erzeugen lassen.');
+  progress({ message: 'Charakterbild wird gezeichnet…' });
+  const prompt = `${STYLES[project.style].prompt}, ${COLOR_MODES[project.colorMode].prompt}. Character reference sheet of ${entry.key}: ${entry.appearance}. Full body, standing, front view, neutral expression, plain light background, single character only.${project.universe?.name ? ` Character from the world of ${project.universe.name}.` : ''} ${NO_TEXT}.`;
+  // Versionen bekommen die Bilder des Grundcharakters als Referenz → gleiches Gesicht/Farben
+  const provider = getProvider(project.imageProvider);
+  const refs = [];
+  if (project.imageProvider === 'openai') {
+    for (const img of (v ? c.images : []).slice(0, 2)) {
+      const blob = await getImage(img);
+      if (blob) refs.push(blob);
+    }
+  }
+  const blob = await provider.generate({
+    prompt,
+    negative: negativePrompt(project),
+    width: 724,
+    height: 1024,
+    references: refs,
+    color: project.colorMode === 'color' || project.colorMode === 'watercolor',
+    seedText: `${entry.key}${Date.now()}`,
+  });
+  const image = await saveImage(blob);
+  await updateProject(projectId, (p) => {
+    const cc = p.characters.find((x) => x.id === characterId);
+    const target = variantId ? (cc.variants || []).find((x) => x.id === variantId) : cc;
+    target.images = [...(target.images || []), image];
+  });
+  return image;
 }

@@ -4,6 +4,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { STYLES, COLOR_MODES, SHOTS } from './presets.js';
 import { loadSettings } from './store.js';
 import { blobToBase64 } from './render.js';
+import { castList } from './cast.js';
 
 export const MODEL = 'claude-opus-5-5';
 
@@ -57,13 +58,19 @@ function styleContext(project) {
     `Art style: ${STYLES[project.style]?.prompt}`,
     `Coloring: ${COLOR_MODES[project.colorMode]?.prompt}`,
     `Reading direction: ${project.readingDirection === 'rtl' ? 'right-to-left (Japanese)' : 'left-to-right (Western)'}`,
-  ].join('\n');
+    project.universe?.name ? `Universe / franchise: ${project.universe.name}${project.universe.notes ? ` – ${project.universe.notes}` : ''}` : '',
+  ].filter(Boolean).join('\n');
 }
 
 function characterSheet(project) {
-  if (!project.characters.length) return '(no characters defined)';
-  return project.characters
-    .map((c) => `- ${c.name}: ${c.appearance || c.description || '(no description)'}${c.description && c.appearance ? `\n  Personality/role: ${c.description}` : ''}`)
+  const cast = castList(project);
+  if (!cast.length) return '(no characters defined)';
+  return cast
+    .map((e) => {
+      const role = !e.variant && e.character.description && e.character.appearance ? `\n  Personality/role: ${e.character.description}` : '';
+      const tag = e.variant ? ` [version of ${e.character.name}: ${e.variant.label}]` : '';
+      return `- ${e.key}${tag}: ${e.appearance || '(no description)'}${role}`;
+    })
     .join('\n');
 }
 
@@ -144,7 +151,7 @@ function planTask(project, chapter) {
 ${styleContext(project)}
 World / setting notes: ${project.worldNotes || '(none)'}
 
-Characters (use exactly these names):
+Characters (use exactly these names; a name like "X (Kind)" is a separate version of X, e.g. as a child – use the version that fits the scene):
 ${characterSheet(project)}
 
 Chapter ${chapter.number}: "${chapter.title}"
@@ -160,6 +167,7 @@ Rules:
 - "shot": camera framing.
 - "characters": names of characters visible in the panel (from the list above; empty for scenery).
 - "dialogue": lettering in ${project.language || 'German'}, short like real manga lines (max ~15 words per bubble, max 3 bubbles per panel). kind=narration for caption boxes (speaker "Erzähler"), sfx for sound effects (speaker "SFX"), thought for inner monologue, shout for yelling.
+- If the story is set in a known fictional universe (game, anime, manga, film, book – e.g. Undertale), keep its canon locations, look and character designs faithful, and describe those designs visually in "description".
 - Stay faithful to the author's story; you may add small visual beats, reactions and transitions but no new plot events.
 - Order panels in reading order.`;
 }
@@ -233,4 +241,90 @@ export function manualCoverPrompt(project, kind, chapter, userIdea) {
 ${coverTask(project, kind, chapter, userIdea)}
 
 Answer directly in the chat with only the prompt text (no artifact, no file, no introduction).`;
+}
+
+// --- 4. Versionen eines Charakters (Kind, Erwachsen, andere Geschlechtsversion …)
+
+const VARIANT_SYSTEM = 'You are a professional manga character designer who creates consistent alternate versions of characters.';
+
+function variantTask(project, character, label) {
+  return `Base character "${character.name}" in the manga "${project.title}".
+${styleContext(project)}
+Base design sheet: ${character.appearance || character.description || '(none)'}
+Author notes: ${character.description || '(none)'}
+
+Write the visual design sheet in English for this VERSION of the character: "${label}".
+(Examples of what versions mean: "Kind" = as a child, "Jugendlich" = as a teenager, "Erwachsen" = as an adult, "Alt" = elderly, "Weibliche Version" / "Männliche Version" = gender-swapped version.)
+Keep everything that makes the character recognizable (hair and eye color, signature items, color palette, personality in the pose) unless the version logically changes it; adapt age, proportions, body, face and outfit to the version.
+Output a single dense paragraph, max 120 words, no headings.`;
+}
+
+export async function describeVariant(project, character, label) {
+  return ask({ system: VARIANT_SYSTEM, content: [{ type: 'text', text: variantTask(project, character, label) }], effort: 'low', maxTokens: 4000 });
+}
+
+export function manualVariantPrompt(project, character, label) {
+  return `${VARIANT_SYSTEM}
+
+${variantTask(project, character, label)}
+
+Answer directly in the chat with only that paragraph (no artifact, no file, no introduction).`;
+}
+
+// --- 5. Universum erkennen (z. B. Undertale) ---------------------------------
+
+const UNIVERSE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['universe', 'confidence', 'summary', 'notes', 'characters'],
+  properties: {
+    universe: { type: 'string' },
+    confidence: { type: 'string', enum: ['high', 'medium', 'low', 'none'] },
+    summary: { type: 'string' },
+    notes: { type: 'string' },
+    characters: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['name', 'description', 'appearance'],
+        properties: { name: { type: 'string' }, description: { type: 'string' }, appearance: { type: 'string' } },
+      },
+    },
+  },
+};
+
+const UNIVERSE_SYSTEM = 'You are an expert on games, anime, manga, comics, films and books, and on how their worlds and characters look.';
+
+function universeTask(project) {
+  const stories = project.chapters
+    .map((c) => `Chapter ${c.number} "${c.title}":\n${(c.story || '').slice(0, 4000)}`)
+    .join('\n\n') || '(no chapters yet)';
+  return `Manga project: "${project.title}"
+World notes from the author: ${project.worldNotes || '(none)'}
+Characters the author created so far: ${project.characters.map((c) => c.name).join(', ') || '(none)'}
+
+Story:
+${stories}
+
+Decide whether this story is set in an existing fictional universe (video game, anime, manga, cartoon, film, book series …), for example Undertale, Pokémon or Naruto – judged by names of characters, places, items, terms and events.
+Return:
+- "universe": the name of the universe, or "" if it is an original world.
+- "confidence": high / medium / low, or none for an original world.
+- "summary": 1–2 sentences in German for the author explaining what you recognized and why.
+- "notes": ENGLISH notes for illustrators (max 120 words): the universe's typical locations, atmosphere, visual style and color palette that panels should stay faithful to. For an original world, summarize the world from the story instead.
+- "characters": canon characters of that universe who appear or are mentioned in the story (max 10; empty for an original world). For each: "name" (canon name), "description" (German, one sentence: who they are), "appearance" (ENGLISH visual design sheet, max 80 words: body, face, hair, colors, outfit, signature items).`;
+}
+
+export async function detectUniverse(project) {
+  return ask({ system: UNIVERSE_SYSTEM, content: [{ type: 'text', text: universeTask(project) }], schema: UNIVERSE_SCHEMA, effort: 'medium', maxTokens: 8000 });
+}
+
+export function manualUniversePrompt(project) {
+  return `${UNIVERSE_SYSTEM}
+
+${universeTask(project)}
+
+OUTPUT FORMAT: answer directly in the chat (no artifact, no file, no explanation) with exactly ONE \`\`\`json code block:
+{"universe":"...","confidence":"high","summary":"...","notes":"...","characters":[{"name":"...","description":"...","appearance":"..."}]}`;
 }

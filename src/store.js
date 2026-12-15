@@ -110,7 +110,10 @@ export async function deleteImage(name) {
 
 export function allImages(p) {
   const names = [];
-  for (const c of p.characters) names.push(...c.images);
+  for (const c of p.characters) {
+    names.push(...c.images);
+    for (const v of c.variants || []) names.push(...(v.images || []));
+  }
   for (const ch of p.chapters) {
     if (ch.titleImage?.image) names.push(ch.titleImage.image);
     for (const pg of ch.pages) for (const pn of pg.panels) if (pn.image) names.push(pn.image);
@@ -166,7 +169,10 @@ export async function importBackup(file) {
     rename[name] = await saveImage(blob);
   }
   const map = (n) => (n ? rename[n] || null : n);
-  for (const c of p.characters) c.images = c.images.map(map).filter(Boolean);
+  for (const c of p.characters) {
+    c.images = c.images.map(map).filter(Boolean);
+    for (const v of c.variants || []) v.images = (v.images || []).map(map).filter(Boolean);
+  }
   for (const ch of p.chapters) {
     if (ch.titleImage) ch.titleImage.image = map(ch.titleImage.image);
     for (const pg of ch.pages) for (const pn of pg.panels) pn.image = map(pn.image);

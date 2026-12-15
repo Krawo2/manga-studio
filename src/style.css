@@ -130,3 +130,14 @@ dialog.bridge h2 { margin: 0 0 6px; }
 textarea.answer { min-height: 150px; margin-top: 6px; font-family: ui-monospace, monospace; font-size: 13px; }
 textarea.prompt-copy { min-height: 110px; margin-top: 8px; font-size: 12px; }
 .dialog-error { color: var(--accent); font-weight: 600; margin: 0 0 12px; }
+
+/* Versionen & Universum */
+h3.sub { font-size: 15px; margin: 18px 0 2px; padding-top: 12px; border-top: 1px solid var(--line); }
+.hint.small { font-size: 13px; margin-bottom: 10px; }
+.variant { border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-bottom: 10px; background: #fcfbf9; }
+.variant .row strong { font-size: 14px; }
+input.variant-label { width: 9em; padding: 4px 8px; }
+.variant-new { width: auto; flex: 1 1 140px; }
+label.pick { display: flex; gap: 8px; align-items: flex-start; font-weight: 400; margin: 6px 0; line-height: 1.4; }
+label.pick input { width: auto; margin-top: 3px; }
+.card.tip { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: #fff7e6; border-color: #f0d9a8; }

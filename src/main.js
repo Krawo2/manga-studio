@@ -8,7 +8,8 @@ import { providerInfo } from './imageProviders.js';
 import { pageSvg, coverSvg, chapterTitleSvg } from './compose.js';
 import { hrefResolver, svgToPngBlob, downscale, download } from './render.js';
 import { exportPdf, pageNumber } from './export.js';
-import { parsePlanAnswer } from './plan.js';
+import { parsePlanAnswer, parseUniverseAnswer, normalizeUniverse } from './plan.js';
+import { castList, renameInPanels, VARIANT_PRESETS } from './cast.js';
 
 const state = { project: null, view: 'settings' };
 const $ = (s) => document.querySelector(s);
@@ -125,6 +126,16 @@ function chatBridge({ title, intro, prompt, attachHint, answerLabel, validate = 
     document.body.append(dlg);
     dlg.showModal();
   });
+}
+
+// Claude fragen: mit Schlüssel automatisch, sonst über den Kopier-Dialog.
+async function askClaude({ title, intro, busy, api, manualPrompt, validate = cleanAnswer, answerLabel, attachHint }) {
+  if (claude.isConfigured()) {
+    const t = el('div', { class: 'job running' }, el('strong', {}, title), el('div', {}, busy || 'Claude denkt nach…'), el('div', { class: 'bar' }, el('div', { class: 'indet' })));
+    $('#jobs').append(t);
+    try { return await api(); } finally { t.remove(); }
+  }
+  return chatBridge({ title, intro, prompt: manualPrompt(), validate, answerLabel, attachHint });
 }
 
 const cleanAnswer = (t) => t.trim().replace(/^```\w*\s*|\s*```$/g, '').replace(/^["„]|["“]$/g, '').trim();
@@ -257,6 +268,7 @@ function viewSettings() {
       field('Bildgenerator', select('imageProvider', providers)),
     ),
     el('div', { class: 'card' }, field('Welt & Setting (optional) – Ort, Epoche, Stimmung, wiederkehrende Schauplätze', bind('worldNotes', 'textarea'))),
+    universeCard(),
     el('div', { class: 'row' },
       el('button', { class: 'danger', onclick: () => guarded(null, async () => {
         if (!confirm(`Projekt „${p.title}“ wirklich löschen? Alle Bilder gehen verloren.`)) return;
@@ -266,6 +278,80 @@ function viewSettings() {
       }) }, 'Projekt löschen'),
     ),
   ];
+}
+
+const showUniverseTip = (ch) => Boolean(!state.project.universe?.name && ch.story?.trim() && !state.project.universeChecked);
+
+// --- Universum (z. B. Undertale) ---------------------------------------------
+function universeCard() {
+  const p = state.project;
+  const u = p.universe || { name: '', notes: '' };
+  const setU = (key) => (e) => guarded(null, () => mutate((pp) => { pp.universe = { name: '', notes: '', ...pp.universe, [key]: e.target.value.trim() }; }, { rerender: false }));
+  return el('div', { class: 'card' },
+    el('h2', { style: 'margin-top:0' }, 'Universum'),
+    el('p', { class: 'hint' }, 'Spielt deine Story in einer bekannten Welt – z. B. Undertale, Pokémon oder Naruto? Claude erkennt das an Namen, Orten und Begriffen, hält sich dann an deren Look und schlägt bekannte Figuren mit Beschreibung vor.'),
+    el('div', { class: 'grid2' },
+      field('Universum (leer = eigene Welt)', el('input', { value: u.name, placeholder: 'z. B. Undertale', onchange: setU('name') })),
+    ),
+    el('div', { style: 'margin-top:10px' }, field('Hinweise zum Look dieser Welt (Englisch, für die Bild-KI)', el('textarea', { value: u.notes, onchange: setU('notes') }))),
+    el('div', { class: 'row', style: 'margin-top:10px' },
+      el('button', { class: 'primary', onclick: (e) => detectUniverse(e.target) }, '🔍 Universum aus der Story erkennen'),
+    ),
+  );
+}
+
+async function detectUniverse(btn) {
+  await guarded(btn, async () => {
+    const p = state.project;
+    if (!p.chapters.some((c) => c.story?.trim()) && !p.worldNotes?.trim()) {
+      throw new Error('Schreib zuerst etwas Story (in einem Kapitel) oder Notizen zur Welt – daran erkennt Claude das Universum.');
+    }
+    const result = await askClaude({
+      title: 'Universum erkennen',
+      intro: 'Claude prüft, ob deine Story in einer bekannten Welt spielt.',
+      busy: 'Claude liest deine Story…',
+      api: async () => normalizeUniverse(await claude.detectUniverse(p)),
+      manualPrompt: () => claude.manualUniversePrompt(p),
+      validate: parseUniverseAnswer,
+      answerLabel: 'Ergebnis ansehen',
+    });
+    if (result) await universeResultDialog(result);
+  });
+}
+
+function universeResultDialog(r) {
+  const existing = new Set(state.project.characters.map((c) => c.name.toLowerCase()));
+  const conf = { high: 'ziemlich sicher', medium: 'wahrscheinlich', low: 'unsicher', none: '' }[r.confidence];
+  const notes = el('textarea', { value: r.notes });
+  const picks = r.characters.map((c) => ({ c, box: el('input', { type: 'checkbox', checked: !existing.has(c.name.toLowerCase()), disabled: existing.has(c.name.toLowerCase()) }) }));
+  return new Promise((resolve) => {
+    const dlg = el('dialog', { class: 'bridge' },
+      el('h2', {}, r.universe ? `Erkannt: ${r.universe}` : 'Eigene Welt erkannt'),
+      conf ? el('p', { class: 'hint' }, `Claude ist sich ${conf}.`) : null,
+      r.summary ? el('p', {}, r.summary) : null,
+      field('Hinweise zum Look (werden bei jedem Bild mitgeschickt)', notes),
+      picks.length ? el('div', { style: 'margin-top:14px' },
+        el('label', {}, 'Bekannte Figuren als Charaktere übernehmen:'),
+        picks.map(({ c, box }) => el('label', { class: 'pick' }, box, el('span', {}, el('strong', {}, c.name), existing.has(c.name.toLowerCase()) ? ' (schon vorhanden)' : '', c.description ? ` – ${c.description}` : ''))),
+        el('p', { class: 'hint small' }, 'Sie bekommen gleich ein Design-Datenblatt. Mit „🎨 Bild aus Beschreibung“ zeichnest du danach ein Referenzbild.'),
+      ) : null,
+      el('div', { class: 'row end' },
+        el('button', { class: 'secondary', onclick: () => dlg.close() }, 'Abbrechen'),
+        el('button', { class: 'primary', onclick: () => guarded(null, async () => {
+          const chosen = picks.filter((x) => x.box.checked && !x.box.disabled).map((x) => x.c);
+          await mutate((pp) => {
+            pp.universe = { name: r.universe, notes: notes.value.trim() };
+            for (const c of chosen) pp.characters.push({ id: store.newId(), name: c.name, description: c.description, appearance: c.appearance, images: [], variants: [] });
+          });
+          dlg.close();
+          toast(chosen.length ? `Übernommen – ${chosen.length} Figur(en) unter „Charaktere“` : 'Universum übernommen', 'done');
+        }) }, 'Übernehmen'),
+      ),
+    );
+    dlg.addEventListener('close', () => { dlg.remove(); resolve(); });
+    document.body.append(dlg);
+    dlg.showModal();
+  });
 }
 
 // --- Charaktere -----------------------------------------------------------
@@ -331,37 +417,105 @@ function imgTag(name, alt) {
   return img;
 }
 
-function characterCard(c) {
-  const save = (key) => (e) => guarded(null, () => mutate((pp) => { pp.characters.find((x) => x.id === c.id)[key] = e.target.value; }, { rerender: false }));
-  const fileIn = el('input', { type: 'file', accept: 'image/*', multiple: true, style: 'display:none', onchange: (e) => guarded(null, async () => {
-    const images = await saveUploads(e.target.files);
-    await mutate((pp) => { pp.characters.find((x) => x.id === c.id).images.push(...images); });
-  }) });
-  return el('div', { class: 'card' },
-    el('div', { class: 'row' }, el('input', { value: c.name, onchange: save('name'), style: 'font-weight:700;font-size:16px;flex:1' })),
-    el('div', { class: 'thumbs' },
-      c.images.map((img) => el('div', { class: 'thumb' },
-        imgTag(img, c.name),
-        el('button', { class: 'danger', title: 'Bild entfernen', onclick: () => guarded(null, async () => {
-          await mutate((pp) => { const cc = pp.characters.find((x) => x.id === c.id); cc.images = cc.images.filter((i) => i !== img); });
-          await store.deleteImage(img);
-        }) }, '×'),
-      )),
-      fileIn,
-      el('button', { class: 'secondary small', onclick: () => fileIn.click() }, '+ Bild'),
+const findChar = (pp, id) => pp.characters.find((x) => x.id === id);
+
+function thumbs(images, onRemove, onAdd) {
+  const fileIn = el('input', { type: 'file', accept: 'image/*', multiple: true, style: 'display:none', onchange: (e) => guarded(null, async () => onAdd(await saveUploads(e.target.files))) });
+  return el('div', { class: 'thumbs' },
+    images.map((img) => el('div', { class: 'thumb' },
+      imgTag(img, ''),
+      el('button', { class: 'danger', title: 'Bild entfernen', onclick: () => guarded(null, async () => { await onRemove(img); await store.deleteImage(img); }) }, '×'),
+    )),
+    fileIn,
+    el('button', { class: 'secondary small', onclick: () => fileIn.click() }, '+ Bild'),
+  );
+}
+
+async function drawCharacter(btn, cid, vid = null) {
+  await guarded(btn, () => runTask('Charakterbild', (pr) => gen.generateCharacterImage(state.project.id, cid, vid, pr)));
+}
+
+async function describeVariant(cid, vid, btn) {
+  await guarded(btn, async () => {
+    const c = state.project.characters.find((x) => x.id === cid);
+    const v = c.variants.find((x) => x.id === vid);
+    if (!c.appearance && !c.description) throw new Error(`Bitte zuerst ${c.name} beschreiben oder analysieren lassen.`);
+    const appearance = await askClaude({
+      title: `${c.name} (${v.label}) beschreiben`,
+      intro: 'Claude leitet aus dem Grund-Design die neue Version ab – erkennbar dieselbe Figur, aber angepasst.',
+      api: () => claude.describeVariant(state.project, c, v.label),
+      manualPrompt: () => claude.manualVariantPrompt(state.project, c, v.label),
+    });
+    if (appearance) await mutate((pp) => { findChar(pp, cid).variants.find((x) => x.id === vid).appearance = appearance; });
+  });
+}
+
+function variantCard(c, v) {
+  const upd = (fn) => mutate((pp) => fn(findChar(pp, c.id).variants.find((x) => x.id === v.id), pp));
+  return el('div', { class: 'variant' },
+    el('div', { class: 'row' },
+      el('strong', {}, `${c.name} (`),
+      el('input', { value: v.label, class: 'variant-label', onchange: (e) => guarded(null, () => upd((vv, pp) => {
+        const label = e.target.value.trim() || vv.label;
+        renameInPanels(pp, `${c.name} (${vv.label})`, `${c.name} (${label})`);
+        vv.label = label;
+      })) }),
+      el('strong', {}, ')'),
+      el('span', { class: 'spacer' }),
+      el('button', { class: 'small danger', title: 'Version löschen', onclick: () => guarded(null, async () => {
+        if (!confirm(`Version „${v.label}“ löschen?`)) return;
+        await mutate((pp) => { const cc = findChar(pp, c.id); cc.variants = cc.variants.filter((x) => x.id !== v.id); });
+        for (const img of v.images || []) await store.deleteImage(img);
+      }) }, '×'),
     ),
+    thumbs(v.images || [], (img) => upd((vv) => { vv.images = vv.images.filter((i) => i !== img); }), (imgs) => upd((vv) => { vv.images = [...(vv.images || []), ...imgs]; })),
+    el('textarea', { value: v.appearance, placeholder: 'Design dieser Version (Englisch) – „✨ Beschreiben“ lässt Claude sie aus dem Grund-Design ableiten.', onchange: (e) => guarded(null, () => mutate((pp) => { findChar(pp, c.id).variants.find((x) => x.id === v.id).appearance = e.target.value; }, { rerender: false })) }),
+    el('div', { class: 'row', style: 'margin-top:6px' },
+      el('button', { class: 'small secondary', onclick: (e) => describeVariant(c.id, v.id, e.target) }, '✨ Beschreiben'),
+      el('button', { class: 'small', onclick: (e) => drawCharacter(e.target, c.id, v.id) }, '🎨 Bild zeichnen'),
+    ),
+  );
+}
+
+function characterCard(c) {
+  const save = (key) => (e) => guarded(null, () => mutate((pp) => { findChar(pp, c.id)[key] = e.target.value; }, { rerender: false }));
+  const custom = el('input', { placeholder: 'eigene, z. B. „als Krieger“', class: 'variant-new' });
+  const preset = el('select', { class: 'variant-new', onchange: () => { custom.hidden = preset.value !== ''; } },
+    VARIANT_PRESETS.map((l) => el('option', { value: l }, l)), el('option', { value: '' }, 'Eigene …'));
+  custom.hidden = true;
+  return el('div', { class: 'card' },
+    el('div', { class: 'row' }, el('input', { value: c.name, style: 'font-weight:700;font-size:16px;flex:1', onchange: (e) => guarded(null, () => mutate((pp) => {
+      const name = e.target.value.trim() || c.name;
+      renameInPanels(pp, c.name, name);
+      findChar(pp, c.id).name = name;
+    })) })),
+    thumbs(c.images, (img) => mutate((pp) => { const cc = findChar(pp, c.id); cc.images = cc.images.filter((i) => i !== img); }), (imgs) => mutate((pp) => { findChar(pp, c.id).images.push(...imgs); })),
     el('label', {}, 'Beschreibung (deine Notizen)'),
     el('textarea', { value: c.description, onchange: save('description') }),
     el('label', { style: 'margin-top:10px' }, 'Visuelles Design-Datenblatt (für die Bild-KI, Englisch)'),
-    el('textarea', { value: c.appearance, onchange: save('appearance'), placeholder: 'Wird von Claude aus den Beispielbildern erzeugt – oder selbst schreiben.' }),
+    el('textarea', { value: c.appearance, onchange: save('appearance'), placeholder: 'Von Claude aus den Beispielbildern erzeugen lassen – oder selbst schreiben. Daraus kann die App auch ein Bild zeichnen.' }),
     el('div', { class: 'row', style: 'margin-top:10px' },
-      el('button', { class: 'secondary', onclick: (e) => analyze(c.id, e.target) }, '✨ Aus Bildern analysieren'),
+      c.images.length ? el('button', { class: 'secondary', onclick: (e) => analyze(c.id, e.target) }, '✨ Aus Bildern analysieren') : null,
+      el('button', { onclick: (e) => drawCharacter(e.target, c.id) }, '🎨 Bild aus Beschreibung'),
       el('span', { class: 'spacer' }),
       el('button', { class: 'danger', onclick: () => guarded(null, async () => {
         if (!confirm(`${c.name} löschen?`)) return;
         await mutate((pp) => { pp.characters = pp.characters.filter((x) => x.id !== c.id); });
-        for (const img of c.images) await store.deleteImage(img);
+        for (const img of [...c.images, ...(c.variants || []).flatMap((v) => v.images || [])]) await store.deleteImage(img);
       }) }, 'Löschen'),
+    ),
+    el('h3', { class: 'sub' }, 'Versionen'),
+    el('p', { class: 'hint small' }, 'z. B. als Kind und als Erwachsene:r, oder eine weibliche/männliche Version. In den Panels wählst du dann die passende Version.'),
+    (c.variants || []).map((v) => variantCard(c, v)),
+    el('div', { class: 'row' }, preset, custom,
+      el('button', { class: 'secondary', onclick: (e) => guarded(e.target, async () => {
+        const label = (preset.value || custom.value).trim();
+        if (!label) throw new Error('Bitte einen Namen für die Version eingeben.');
+        if ((c.variants || []).some((v) => v.label.toLowerCase() === label.toLowerCase())) throw new Error(`Die Version „${label}“ gibt es schon.`);
+        const vid = store.newId();
+        await mutate((pp) => { const cc = findChar(pp, c.id); cc.variants = [...(cc.variants || []), { id: vid, label, appearance: '', images: [] }]; });
+        if (c.appearance || c.description) await describeVariant(c.id, vid);
+      }) }, '+ Version'),
     ),
   );
 }
@@ -389,8 +543,11 @@ function viewChapter(cid) {
   if (!ch) { state.view = 'settings'; return viewSettings(); }
   const pid = state.project.id;
   const save = (key, num) => (e) => guarded(null, async () => {
+    const tipBefore = Boolean(document.querySelector('.card.tip'));
     await mutate((pp) => { store.findChapter(pp, cid)[key] = num ? Number(e.target.value) : e.target.value; }, { rerender: false });
-    renderNav();
+    // Hinweis „bekanntes Universum?“ erscheinen/verschwinden lassen, sobald sich die Story ändert
+    if (key === 'story' && tipBefore !== showUniverseTip(store.findChapter(state.project, cid))) render();
+    else renderNav();
   });
   const story = el('textarea', { class: 'story', value: ch.story, placeholder: 'Schreibe hier die Handlung des Kapitels – als Fließtext, Stichpunkte oder Drehbuch mit Dialogen. Claude teilt sie in Seiten und Panels auf.', onchange: save('story') });
   const missing = ch.pages.reduce((n, pg) => n + pg.panels.filter((x) => !x.image).length, 0);
@@ -443,6 +600,11 @@ function viewChapter(cid) {
         }) }, 'Kapitel löschen'),
       ),
     ),
+    showUniverseTip(ch) ? el('div', { class: 'card tip' },
+      'Spielt deine Story in einer bekannten Welt (z. B. Undertale)? ',
+      el('button', { class: 'small', onclick: (e) => detectUniverse(e.target) }, '🔍 Universum erkennen'),
+      el('button', { class: 'small secondary', onclick: () => guarded(null, () => mutate((pp) => { pp.universeChecked = true; })) }, 'Nein, eigene Welt'),
+    ) : null,
     chapterTitleCard(ch),
     el('h2', {}, `Seiten (${ch.pages.length})`),
     ch.pages.length ? null : el('p', { class: 'hint' }, 'Noch keine Seiten. Schreibe die Story und klicke auf „Seiten mit KI planen“ – oder lege Seiten manuell an.'),
@@ -480,7 +642,7 @@ function chapterTitleCard(ch) {
 function pageEditor(ch, page, index) {
   const pid = state.project.id;
   const draft = structuredClone(page);
-  const chars = state.project.characters.map((c) => c.name);
+  const chars = castList(state.project).map((e) => e.key);
   const layouts = Object.fromEntries(Object.entries(LAYOUTS).filter(([, l]) => l.panels === draft.panels.length));
   const save = () => mutate((pp) => {
     const pg = store.findChapter(pp, ch.id).pages.find((x) => x.id === page.id);

@@ -26,7 +26,7 @@ export function normalizePages(pages) {
 
 // Holt das JSON aus einer Chat-Antwort: Codeblock oder erstes {...}, mit
 // Nachsicht bei typischen Fehlern (Anführungszeichen, Kommas am Ende).
-export function parsePlanAnswer(text) {
+export function extractJson(text) {
   const raw = String(text || '').trim();
   if (!raw) throw new Error('Bitte zuerst Claudes Antwort einfügen.');
   const block = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -35,17 +35,33 @@ export function parsePlanAnswer(text) {
   const end = json.lastIndexOf('}');
   if (start < 0 || end < start) throw new Error('In der Antwort wurde kein JSON gefunden. Hast du die ganze Antwort kopiert?');
   json = json.slice(start, end + 1);
-  const attempts = [
-    json,
-    json.replace(/[“”]/g, '"').replace(/,\s*([}\]])/g, '$1'),
-  ];
-  for (const candidate of attempts) {
+  for (const candidate of [json, json.replace(/[“”]/g, '"').replace(/,\s*([}\]])/g, '$1')]) {
     try {
-      const data = JSON.parse(candidate);
-      return normalizePages(Array.isArray(data) ? data : data.pages);
-    } catch (e) {
-      if (!(e instanceof SyntaxError)) throw e;
-    }
+      return JSON.parse(candidate);
+    } catch { /* nächste Variante */ }
   }
   throw new Error('Die Antwort ist kein gültiges JSON – vermutlich wurde sie abgeschnitten. Bitte Claude im Chat „Bitte die komplette JSON-Antwort noch einmal“ schreiben, oder weniger Seiten anfordern.');
 }
+
+export function parsePlanAnswer(text) {
+  const data = extractJson(text);
+  return normalizePages(Array.isArray(data) ? data : data.pages);
+}
+
+// Ergebnis der Universum-Erkennung bereinigen.
+export function normalizeUniverse(data) {
+  if (!data || typeof data !== 'object') throw new Error('Unerwartete Antwort.');
+  const universe = str(data.universe);
+  return {
+    universe,
+    confidence: ['high', 'medium', 'low', 'none'].includes(data.confidence) ? data.confidence : universe ? 'medium' : 'none',
+    summary: str(data.summary),
+    notes: str(data.notes),
+    characters: (Array.isArray(data.characters) ? data.characters : [])
+      .map((c) => ({ name: str(c?.name), description: str(c?.description), appearance: str(c?.appearance) }))
+      .filter((c) => c.name)
+      .slice(0, 10),
+  };
+}
+
+export const parseUniverseAnswer = (text) => normalizeUniverse(extractJson(text));
