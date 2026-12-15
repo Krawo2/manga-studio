@@ -19,10 +19,27 @@ Sie läuft komplett im Browser und wird über GitHub Pages veröffentlicht. Es g
 
 | Dienst | Wofür | Schlüssel |
 |---|---|---|
-| Claude (`claude-opus-5-5`) | Story-Planung, Charakteranalyse, Cover-Motive | platform.claude.com → API Keys |
+| Claude | Story-Planung, Charakteranalyse, Cover-Motive | **optional** – ohne Schlüssel über dein claude.ai-Konto (siehe unten); mit Schlüssel automatisch (`claude-opus-5-5`) |
 | OpenAI Bild-API | Panels zeichnen, mit Charakter-Referenzbildern | platform.openai.com |
 | Stable Diffusion lokal (optional) | Panels zeichnen, kostenlos auf eigener Grafikkarte | WebUI mit `--api --cors-allow-origins=<Seitenadresse>` |
 | Platzhalter | Testen ohne Schlüssel | – |
+
+### Claude ohne API-Schlüssel
+
+Ohne Claude-Schlüssel öffnet die App bei jedem KI-Schritt einen Dialog:
+1. **Prompt kopieren**
+2. In einem neuen Chat auf claude.ai oder in der Claude-App einfügen. Für die Charakteranalyse hängst du dort die Beispielbilder an.
+3. Claudes Antwort kopieren und in der App einfügen.
+
+Bei der Seitenplanung antwortet Claude mit JSON. Die App liest es tolerant ein, Text drumherum und Kommas am Ende sind kein Problem.
+
+## Als App aufs Handy
+
+Die Seite lässt sich wie eine App installieren:
+- **iPhone (Safari):** Teilen-Symbol → „Zum Home-Bildschirm“.
+- **Android (Chrome):** Menü ⋮ → „App installieren“ bzw. „Zum Startbildschirm hinzufügen“.
+
+Die Daten liegen auf dem jeweiligen Gerät. Zum Übertragen zwischen PC und Handy nutzt du „Projekt sichern“ / „Sicherung laden“.
 
 ## Entwicklung
 

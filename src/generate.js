@@ -3,6 +3,7 @@ import { STYLES, COLOR_MODES, PAGE, panelRects, defaultLayout } from './presets.
 import { updateProject, loadProject, saveImage, getImage, deleteImage, findChapter, newId, loadSettings } from './store.js';
 import { getProvider } from './imageProviders.js';
 import * as claude from './claude.js';
+import { normalizePages } from './plan.js';
 
 const noop = () => {};
 
@@ -67,14 +68,21 @@ export async function planChapter(projectId, chapterId, progress = noop) {
   const chapter = findChapter(project, chapterId);
   if (!chapter.story?.trim()) throw new Error('Das Kapitel hat noch keinen Story-Text.');
   const plannedPages = await claude.planChapter(project, chapter);
-  await updateProject(projectId, (p) => {
-    const ch = findChapter(p, chapterId);
-    ch.pages = plannedPages.map((pg) => {
-      const panels = pg.panels.slice(0, 6).map((pn) => ({ id: newId(), ...pn, image: null }));
-      return { id: newId(), layout: defaultLayout(panels.length), panels };
-    });
-  });
+  await applyPlan(projectId, chapterId, plannedPages);
   progress({ done: 1, message: `${plannedPages.length} Seiten geplant` });
+}
+
+// Übernimmt eine Planung (von der API oder aus dem claude.ai-Chat) ins Kapitel.
+export async function applyPlan(projectId, chapterId, plannedPages) {
+  const pages = normalizePages(plannedPages);
+  await updateProject(projectId, (p) => {
+    findChapter(p, chapterId).pages = pages.map((pg) => ({
+      id: newId(),
+      layout: defaultLayout(pg.panels.length),
+      panels: pg.panels.map((pn) => ({ id: newId(), ...pn, image: null })),
+    }));
+  });
+  return pages.length;
 }
 
 // --- Panel-Bilder ---------------------------------------------------------

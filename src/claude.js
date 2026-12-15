@@ -69,25 +69,25 @@ function characterSheet(project) {
 
 // --- 1. Charakter aus Beispielbildern beschreiben -------------------------
 
-export async function analyzeCharacter(project, character, images) {
-  const imageBlocks = [];
-  for (const blob of images) {
-    imageBlocks.push({ type: 'image', source: { type: 'base64', media_type: blob.type || 'image/jpeg', data: await blobToBase64(blob) } });
-  }
-  const content = [
-    ...imageBlocks,
-    {
-      type: 'text',
-      text: `These are reference images for the manga character "${character.name}".
+const CHARACTER_SYSTEM = 'You are a professional manga character designer.';
+
+function characterTask(project, character) {
+  return `These are reference images for the manga character "${character.name}".
 Notes from the author: ${character.description || '(none)'}
 
 Write a precise visual character design sheet in English that an illustrator or image model can use to draw this character consistently in every panel.
 Cover: apparent age, gender presentation, body type and height, face shape, eyes (shape, color), eyebrows, hair (style, length, color, notable strands), skin tone, distinguishing marks, default outfit with colors, accessories, and typical expression/posture.
 Translate the look into the manga style "${STYLES[project.style]?.label}". If the references are photos of real people, describe only a stylized manga character inspired by their general look (hair, clothing, colors), not a likeness.
-Output a single dense paragraph, max 120 words, no headings.`,
-    },
-  ];
-  return ask({ system: 'You are a professional manga character designer.', content, effort: 'low', maxTokens: 4000 });
+Output a single dense paragraph, max 120 words, no headings.`;
+}
+
+export async function analyzeCharacter(project, character, images) {
+  const imageBlocks = [];
+  for (const blob of images) {
+    imageBlocks.push({ type: 'image', source: { type: 'base64', media_type: blob.type || 'image/jpeg', data: await blobToBase64(blob) } });
+  }
+  const content = [...imageBlocks, { type: 'text', text: characterTask(project, character) }];
+  return ask({ system: CHARACTER_SYSTEM, content, effort: 'low', maxTokens: 4000 });
 }
 
 // --- 2. Kapitel in Seiten und Panels zerlegen -----------------------------
@@ -136,10 +136,11 @@ const PLAN_SCHEMA = {
   },
 };
 
-export async function planChapter(project, chapter) {
+const PLAN_SYSTEM = 'You are an experienced manga storyboard artist (name artist). You turn prose into manga pages: pacing, panel breakdown, camera angles and lettering.';
+
+function planTask(project, chapter) {
   const pages = chapter.targetPages || 8;
-  const system = `You are an experienced manga storyboard artist (name artist). You turn prose into manga pages: pacing, panel breakdown, camera angles and lettering.`;
-  const text = `Manga: "${project.title}"
+  return `Manga: "${project.title}"
 ${styleContext(project)}
 World / setting notes: ${project.worldNotes || '(none)'}
 
@@ -161,7 +162,10 @@ Rules:
 - "dialogue": lettering in ${project.language || 'German'}, short like real manga lines (max ~15 words per bubble, max 3 bubbles per panel). kind=narration for caption boxes (speaker "Erzähler"), sfx for sound effects (speaker "SFX"), thought for inner monologue, shout for yelling.
 - Stay faithful to the author's story; you may add small visual beats, reactions and transitions but no new plot events.
 - Order panels in reading order.`;
-  const result = await ask({ system, content: [{ type: 'text', text }], schema: PLAN_SCHEMA, effort: 'high', maxTokens: 32000 });
+}
+
+export async function planChapter(project, chapter) {
+  const result = await ask({ system: PLAN_SYSTEM, content: [{ type: 'text', text: planTask(project, chapter) }], schema: PLAN_SCHEMA, effort: 'high', maxTokens: 32000 });
   return result.pages;
 }
 
@@ -174,11 +178,13 @@ const COVER_TASKS = {
   chapter: 'a CHAPTER TITLE PAGE: a dramatic illustration that hints at this chapter\'s central conflict without spoiling the ending, portrait orientation, leave space at the top for the chapter title',
 };
 
-export async function coverPrompt(project, kind, chapter, userIdea) {
+const COVER_SYSTEM = 'You are an art director for manga volume covers.';
+
+function coverTask(project, kind, chapter, userIdea) {
   const storySummary = chapter
     ? `Chapter ${chapter.number} "${chapter.title}":\n${chapter.story.slice(0, 6000)}`
     : project.chapters.map((c) => `Chapter ${c.number} "${c.title}": ${c.story.slice(0, 1500)}`).join('\n\n') || '(no chapters yet)';
-  const text = `Manga: "${project.title}"
+  return `Manga: "${project.title}"
 ${styleContext(project)}
 World notes: ${project.worldNotes || '(none)'}
 Characters:
@@ -191,5 +197,40 @@ Author's idea for this image: ${userIdea || '(none, be creative)'}
 
 Write one ENGLISH image-generation prompt (max 150 words) for ${COVER_TASKS[kind]}.
 Describe composition, characters (with their key visual traits), pose, background, lighting and mood. Do not include any text, letters, title or logo in the image itself. Output only the prompt.`;
-  return ask({ system: 'You are an art director for manga volume covers.', content: [{ type: 'text', text }], effort: 'low', maxTokens: 4000 });
+}
+
+export async function coverPrompt(project, kind, chapter, userIdea) {
+  return ask({ system: COVER_SYSTEM, content: [{ type: 'text', text: coverTask(project, kind, chapter, userIdea) }], effort: 'low', maxTokens: 4000 });
+}
+
+// --- Ohne API-Schlüssel: Prompts zum Kopieren in einen claude.ai-Chat -------
+// Die Antwort fügt man anschließend wieder in die App ein.
+
+export function manualCharacterPrompt(project, character) {
+  return `${CHARACTER_SYSTEM}
+
+${characterTask(project, character).replace('These are reference images', 'The attached images are reference images')}
+
+Answer directly in the chat with only that paragraph (no artifact, no file, no introduction).`;
+}
+
+export function manualPlanPrompt(project, chapter) {
+  return `${PLAN_SYSTEM}
+
+${planTask(project, chapter)}
+
+OUTPUT FORMAT – very important:
+Answer directly in the chat (no artifact, no file, no explanation) with exactly ONE \`\`\`json code block containing valid JSON in this shape:
+{"pages":[{"panels":[{"description":"...","shot":"medium","characters":["Name"],"dialogue":[{"speaker":"Name","text":"...","kind":"speech"}]}]}]}
+- "shot" is one of: ${SHOTS.join(', ')}
+- "kind" is one of: speech, thought, shout, narration, sfx
+- Use straight double quotes for JSON strings; inside texts use other quote marks (e.g. „…“) or escape them.`;
+}
+
+export function manualCoverPrompt(project, kind, chapter, userIdea) {
+  return `${COVER_SYSTEM}
+
+${coverTask(project, kind, chapter, userIdea)}
+
+Answer directly in the chat with only the prompt text (no artifact, no file, no introduction).`;
 }

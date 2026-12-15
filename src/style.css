@@ -102,7 +102,12 @@ button:disabled { opacity: .5; cursor: wait; }
 
 @media (max-width: 900px) {
   .layout { grid-template-columns: 1fr; }
-  nav { border-right: 0; border-bottom: 1px solid var(--line); }
+  header.top { position: static; padding: 10px 14px; }
+  nav { border-right: 0; border-bottom: 1px solid var(--line); display: flex; gap: 6px; overflow-x: auto; padding: 8px 10px; position: sticky; top: 0; z-index: 9; }
+  nav h4 { display: none; }
+  nav a { flex: none; white-space: nowrap; border: 1px solid var(--line); background: #fff; }
+  #jobs { left: 12px; right: 12px; bottom: 12px; }
+  .job { width: auto; }
   main { padding: 18px 14px 80px; }
   .page, .title-card { grid-template-columns: 1fr; }
   .preview { position: static; }
@@ -110,3 +115,18 @@ button:disabled { opacity: .5; cursor: wait; }
   .status { margin-left: 0; text-align: left; }
   .dlg { grid-template-columns: 1fr 1fr; }
 }
+
+/* Kopier-Dialog (Claude über claude.ai) */
+dialog.bridge {
+  width: min(640px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto;
+  border: 0; border-radius: 14px; padding: 22px; box-shadow: 0 20px 60px #0005;
+}
+dialog.bridge::backdrop { background: #0008; }
+dialog.bridge h2 { margin: 0 0 6px; }
+.steps { padding-left: 22px; margin: 14px 0; }
+.steps li { margin-bottom: 16px; line-height: 1.5; }
+.steps .attach { display: block; margin-top: 4px; color: var(--accent); }
+.copied { color: #1f6f43; font-weight: 600; font-size: 13px; }
+textarea.answer { min-height: 150px; margin-top: 6px; font-family: ui-monospace, monospace; font-size: 13px; }
+textarea.prompt-copy { min-height: 110px; margin-top: 8px; font-size: 12px; }
+.dialog-error { color: var(--accent); font-weight: 600; margin: 0 0 12px; }

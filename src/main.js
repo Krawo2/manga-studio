@@ -8,6 +8,7 @@ import { providerInfo } from './imageProviders.js';
 import { pageSvg, coverSvg, chapterTitleSvg } from './compose.js';
 import { hrefResolver, svgToPngBlob, downscale, download } from './render.js';
 import { exportPdf, pageNumber } from './export.js';
+import { parsePlanAnswer } from './plan.js';
 
 const state = { project: null, view: 'settings' };
 const $ = (s) => document.querySelector(s);
@@ -72,6 +73,62 @@ async function runTask(label, fn) {
   await reloadProject();
 }
 
+
+// --- Ohne Claude-Schlüssel: Prompt kopieren → in claude.ai einfügen → Antwort zurück
+async function copyText(text, fallbackArea) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    fallbackArea.hidden = false;
+    fallbackArea.value = text;
+    fallbackArea.select();
+    try { return document.execCommand('copy'); } catch { return false; }
+  }
+}
+
+// Öffnet den Kopier-Dialog. Liefert das (geprüfte) Ergebnis oder null bei Abbruch.
+function chatBridge({ title, intro, prompt, attachHint, answerLabel, validate = (t) => t.trim() }) {
+  return new Promise((resolve) => {
+    const fallback = el('textarea', { class: 'prompt-copy', readonly: true, hidden: true });
+    const answer = el('textarea', { class: 'answer', placeholder: 'Claudes Antwort hier einfügen …' });
+    const error = el('p', { class: 'dialog-error', hidden: true });
+    const copied = el('span', { class: 'copied' });
+    const dlg = el('dialog', { class: 'bridge' },
+      el('h2', {}, title),
+      intro ? el('p', { class: 'hint' }, intro) : null,
+      el('ol', { class: 'steps' },
+        el('li', {},
+          el('button', { class: 'primary', onclick: async () => { copied.textContent = (await copyText(prompt, fallback)) ? '✓ kopiert' : 'Bitte den Text unten markieren und kopieren'; } }, '📋 Prompt kopieren'),
+          ' ', copied, fallback),
+        el('li', {}, 'In einem neuen Chat auf ', el('a', { href: 'https://claude.ai/new', target: '_blank', rel: 'noopener' }, 'claude.ai'), ' (oder in der Claude-App) einfügen und absenden.', attachHint ? el('strong', { class: 'attach' }, ` ${attachHint}`) : null),
+        el('li', {}, 'Claudes komplette Antwort kopieren (Kopieren-Symbol unter der Antwort) und hier einfügen:', answer),
+      ),
+      error,
+      el('div', { class: 'row end' },
+        el('button', { class: 'secondary', onclick: () => { dlg.close(); resolve(null); } }, 'Abbrechen'),
+        el('button', { class: 'primary', onclick: () => {
+          try {
+            const result = validate(answer.value);
+            if (!result || (typeof result === 'string' && !result.trim())) throw new Error('Bitte zuerst Claudes Antwort einfügen.');
+            dlg.close();
+            resolve(result);
+          } catch (e) {
+            error.hidden = false;
+            error.textContent = e.message;
+          }
+        } }, answerLabel || 'Übernehmen'),
+      ),
+    );
+    dlg.addEventListener('cancel', () => resolve(null));
+    dlg.addEventListener('close', () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+  });
+}
+
+const cleanAnswer = (t) => t.trim().replace(/^```\w*\s*|\s*```$/g, '').replace(/^["„]|["“]$/g, '').trim();
+
 // --- Projekte -------------------------------------------------------------
 async function loadProjects(selectId) {
   const list = await store.listProjects();
@@ -123,7 +180,7 @@ function renderNav() {
 function renderStatus() {
   const prov = state.project ? providerInfo()[state.project.imageProvider] : null;
   $('#status').replaceChildren(
-    claude.isConfigured() ? 'Claude ✓' : el('a', { class: 'warn', onclick: () => { state.view = 'keys'; render(); } }, 'Claude-Schlüssel fehlt'),
+    claude.isConfigured() ? 'Claude ✓ (Schlüssel)' : 'Claude über claude.ai (Kopieren)',
     prov ? ' · ' : '',
     prov ? (prov.available ? `Bilder: ${prov.label.split('(')[0]}` : el('a', { class: 'warn', onclick: () => { state.view = 'keys'; render(); } }, 'Bildgenerator nicht eingerichtet')) : '',
   );
@@ -138,7 +195,7 @@ function render() {
     return main.replaceChildren(el('div', { class: 'card' },
       el('h1', {}, 'Willkommen bei Manga Studio'),
       el('p', {}, 'Lege oben mit „+ Neues Projekt“ deinen ersten Manga an – oder lade eine Sicherung.'),
-      el('p', { class: 'hint' }, 'Für die KI-Funktionen brauchst du einen Claude-API-Schlüssel und für echte Bilder einen Bildgenerator. Beides trägst du unter „API-Schlüssel“ ein. Ohne Schlüssel kannst du alles mit Platzhalter-Bildern ausprobieren.'),
+      el('p', { class: 'hint' }, 'Claude nutzt du ohne Schlüssel einfach über dein claude.ai-Konto (Prompt kopieren, Antwort einfügen). Für echte Bilder trägst du unter „API-Schlüssel“ deinen OpenAI-Schlüssel ein – ohne ihn gibt es Platzhalter-Skizzen.'),
       el('button', { class: 'secondary', onclick: () => { state.view = 'keys'; render(); } }, '🔑 API-Schlüssel eintragen'),
     ));
   }
@@ -159,7 +216,8 @@ function viewKeys() {
     el('p', { class: 'hint' }, 'Die Schlüssel werden nur in diesem Browser gespeichert (localStorage) und direkt an den jeweiligen Anbieter geschickt – nie an GitHub oder einen anderen Server. Auf fremden oder geteilten Geräten solltest du sie nach der Nutzung wieder löschen.'),
     el('div', { class: 'card' },
       el('h2', { style: 'margin-top:0' }, 'Claude (Story-Planung, Charakteranalyse, Cover-Motive)'),
-      field('Claude-API-Schlüssel (von platform.claude.com → API Keys)', input('anthropicKey', { type: 'password', placeholder: 'sk-ant-…', autocomplete: 'off' })),
+      el('p', { class: 'hint' }, 'Optional. Ohne Schlüssel nutzt du Claude über dein normales claude.ai-Konto: Die App gibt dir einen Prompt zum Kopieren, du fügst ihn in einen Chat ein und Claudes Antwort wieder in die App. Mit Schlüssel läuft alles automatisch (kostet API-Guthaben).'),
+      field('Claude-API-Schlüssel (optional, von platform.claude.com → API Keys)', input('anthropicKey', { type: 'password', placeholder: 'sk-ant-…', autocomplete: 'off' })),
     ),
     el('div', { class: 'card' },
       el('h2', { style: 'margin-top:0' }, 'Bildgenerator'),
@@ -237,7 +295,7 @@ function viewCharacters() {
         const images = await saveUploads(fileIn.files);
         const id = store.newId();
         await mutate((pp) => { pp.characters.push({ id, name: nameIn.value.trim(), description: descIn.value, appearance: '', images }); });
-        if (images.length && claude.isConfigured()) await analyze(id);
+        if (images.length) await analyze(id);
       }) }, 'Charakter anlegen'),
     ),
     el('div', { class: 'chars' }, p.characters.map(characterCard)),
@@ -248,9 +306,21 @@ async function analyze(cid, btn) {
   await guarded(btn, async () => {
     const c = state.project.characters.find((x) => x.id === cid);
     if (!c.images.length) throw new Error('Bitte zuerst ein Beispielbild hochladen.');
-    toast('Claude analysiert die Beispielbilder…', 'running');
-    const blobs = (await Promise.all(c.images.slice(0, 4).map(store.getImage))).filter(Boolean);
-    const appearance = await claude.analyzeCharacter(state.project, c, blobs);
+    let appearance;
+    if (claude.isConfigured()) {
+      toast('Claude analysiert die Beispielbilder…', 'running');
+      const blobs = (await Promise.all(c.images.slice(0, 4).map(store.getImage))).filter(Boolean);
+      appearance = await claude.analyzeCharacter(state.project, c, blobs);
+    } else {
+      appearance = await chatBridge({
+        title: `${c.name} mit Claude analysieren`,
+        intro: 'Claude beschreibt das Aussehen so genau, dass die Bild-KI die Figur in jedem Panel gleich zeichnen kann.',
+        prompt: claude.manualCharacterPrompt(state.project, c),
+        attachHint: `Hänge im Chat die Beispielbilder von ${c.name} an (📎 bzw. +).`,
+        validate: cleanAnswer,
+      });
+      if (!appearance) return;
+    }
     await mutate((pp) => { pp.characters.find((x) => x.id === cid).appearance = appearance; });
   });
 }
@@ -308,6 +378,11 @@ async function downloadPng(build, filename) {
   download(blob, `${safeName(filename)}.png`);
 }
 
+async function manualImagePrompt(title, prompt) {
+  const answer = await chatBridge({ title, intro: 'Claude entwirft das Motiv, danach zeichnet der Bildgenerator es.', prompt, answerLabel: 'Bild zeichnen', validate: cleanAnswer });
+  return answer ? { prompt: answer } : null;
+}
+
 // --- Kapitel --------------------------------------------------------------
 function viewChapter(cid) {
   const ch = state.project.chapters.find((c) => c.id === cid);
@@ -334,7 +409,22 @@ function viewChapter(cid) {
           await mutate((pp) => { store.findChapter(pp, cid).story = story.value; }, { rerender: false });
           if (ch.pages.length && !confirm('Die bestehenden Seiten werden durch eine neue Planung ersetzt. Fortfahren?')) return;
           const oldImages = ch.pages.flatMap((pg) => pg.panels.map((x) => x.image)).filter(Boolean);
-          await runTask('Kapitel planen', (progress) => gen.planChapter(pid, cid, progress));
+          if (claude.isConfigured()) {
+            await runTask('Kapitel planen', (progress) => gen.planChapter(pid, cid, progress));
+          } else {
+            const project = await store.loadProject(pid);
+            const pages = await chatBridge({
+              title: 'Seiten mit Claude planen',
+              intro: 'Claude teilt deine Story in Seiten und Panels auf und schreibt die Sprechblasentexte.',
+              prompt: claude.manualPlanPrompt(project, store.findChapter(project, cid)),
+              answerLabel: 'Seiten übernehmen',
+              validate: parsePlanAnswer,
+            });
+            if (!pages) return;
+            const n = await gen.applyPlan(pid, cid, pages);
+            await reloadProject();
+            toast(`${n} Seiten übernommen – jetzt „Fehlende Panels zeichnen“`, 'done');
+          }
           if (state.project.chapters.find((c) => c.id === cid)?.pages.every((pg) => pg.panels.every((x) => !x.image))) {
             for (const img of oldImages) await store.deleteImage(img);
           }
@@ -376,7 +466,10 @@ function chapterTitleCard(ch) {
       field('Idee', idea),
       el('div', { style: 'margin-top:8px' }, field('Prompt', prompt)),
       el('div', { class: 'row', style: 'margin-top:10px' },
-        el('button', { class: 'primary', onclick: (e) => guarded(e.target, () => runTask('Kapitelbild', (pr) => gen.generateChapterTitle(pid, ch.id, { idea: idea.value }, pr))) }, '✨ Motiv entwerfen & zeichnen'),
+        el('button', { class: 'primary', onclick: (e) => guarded(e.target, async () => {
+          const opts = claude.isConfigured() ? { idea: idea.value } : await manualImagePrompt('Kapitelbild entwerfen', claude.manualCoverPrompt(state.project, 'chapter', ch, idea.value));
+          if (opts) await runTask('Kapitelbild', (pr) => gen.generateChapterTitle(pid, ch.id, opts, pr));
+        }) }, '✨ Motiv entwerfen & zeichnen'),
         el('button', { class: 'secondary', onclick: (e) => guarded(e.target, () => runTask('Kapitelbild', (pr) => gen.generateChapterTitle(pid, ch.id, { prompt: prompt.value }, pr))) }, 'Mit diesem Prompt zeichnen'),
         ch.titleImage?.image ? el('button', { class: 'secondary', onclick: (e) => guarded(e.target, () => downloadPng(build, `${state.project.title} - Kapitel ${ch.number}`)) }, 'PNG') : null,
       ),
@@ -483,7 +576,10 @@ function viewCovers() {
         el('div', { style: 'margin-top:8px' }, field('Idee', idea)),
         el('div', { style: 'margin-top:8px' }, field('Prompt', prompt)),
         el('div', { class: 'row', style: 'margin-top:10px' },
-          el('button', { class: 'primary', onclick: (e) => guarded(e.target, () => runTask('Cover', (pr) => gen.generateCover(p.id, kind, { idea: idea.value }, pr))) }, '✨ Entwerfen & zeichnen'),
+          el('button', { class: 'primary', onclick: (e) => guarded(e.target, async () => {
+            const opts = claude.isConfigured() ? { idea: idea.value } : await manualImagePrompt(`${title} entwerfen`, claude.manualCoverPrompt(state.project, kind, null, idea.value));
+            if (opts) await runTask('Cover', (pr) => gen.generateCover(p.id, kind, opts, pr));
+          }) }, '✨ Entwerfen & zeichnen'),
           el('button', { class: 'secondary', onclick: (e) => guarded(e.target, () => runTask('Cover', (pr) => gen.generateCover(p.id, kind, { prompt: prompt.value }, pr))) }, 'Prompt zeichnen'),
           c.image ? el('button', { class: 'secondary', onclick: (e) => guarded(e.target, () => downloadPng(build, `${p.title} - ${title}`)) }, 'PNG') : null,
         ),
