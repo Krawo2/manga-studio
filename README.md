@@ -38,7 +38,7 @@ Ohne eigenen PC zeichnet **AI Horde** (aihorde.net), einem kostenlosen Netzwerk 
 2. In der App unter „Einstellungen & Stil“ → „AI Horde“ einfügen. Ohne Schlüssel ist der anonyme Zugang meist überlastet.
 3. Ein Modell wählen, für Manga am besten aus „Anime & Manga“. Ein Bild dauert je nach Andrang Sekunden bis wenige Minuten.
 
-Ohne Kudos (Punkte) zeichnet AI Horde bei Andrang nur bis etwa 576×576 Pixel kostenlos; die App hält sich automatisch daran und nutzt größere Bilder nur, wenn dein Konto genug Kudos hat. Wartezeiten können ohne Kudos lang sein. „Automatisch – Anime XL“ nutzt moderne Anime-Modelle (Hassaku XL, Nova Anime XL, Animagine XL) mit passenden Qualitäts-Tags und schärft das kleine Gratis-Bild mit einem Anime-Hochskalierer nach; „Irgendein Modell“ ist schneller, der Stil aber Zufall.
+Ohne Kudos (Punkte) zeichnet AI Horde bei Andrang nur bis etwa 576×576 Pixel kostenlos; die App hält sich automatisch daran und nutzt größere Bilder nur, wenn dein Konto genug Kudos hat. Wartezeiten können ohne Kudos lang sein. „Automatisch – Anime“ nutzt mit Kudos moderne XL-Anime-Modelle (Hassaku XL, Nova Anime XL, Animagine XL) in voller Größe; ohne Kudos SD-1.5-Anime-Modelle (MeinaMix, Anything v5, Counterfeit), weil XL-Modelle bei der kleinen Gratis-Größe zu abstraktem Brei zerfallen. Das Gratis-Bild wird mit einem Anime-Hochskalierer nachgeschärft; „Irgendein Modell“ ist schneller, der Stil aber Zufall.
 
 AI Horde kann keine Vorlagenbilder verarbeiten; die Figuren werden nach ihrem Design-Datenblatt gezeichnet.
 

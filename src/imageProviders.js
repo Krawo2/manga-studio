@@ -127,10 +127,12 @@ export const isAnimeModel = (name) => !isAdultModel(name) && /anim|anything|coun
 const isXL = (name) => /xl|pony|illustrious|noob|flux|sd3/i.test(name);
 const isFast = (name) => /turbo|lightning|hyper|schnell/i.test(name);
 
-// „Automatisch“ = moderne SDXL-Anime-Modelle (klarer Strich, Cel-Shading, satte Farben).
-// „*“ = irgendein freies Modell (am schnellsten, Stil zufällig).
+// „Automatisch“: mit Kudos (volle Größe ~1 MP) moderne SDXL-Anime-Modelle. Ohne Kudos gibt es nur
+// ~0,3 MP – daran zerfallen XL-Modelle zu abstraktem Brei (echter Test), deshalb dann SD-1.5-Anime-Modelle,
+// die genau für diese Größe gebaut sind. „*“ = irgendein freies Modell (am schnellsten, Stil zufällig).
 export const HORDE_AUTO_MODELS = ['Hassaku XL', 'Nova Anime XL', 'Animagine XL'];
-export const hordeModelList = (model) => (model === '*' ? [] : model ? [model] : HORDE_AUTO_MODELS);
+export const HORDE_AUTO_MODELS_SMALL = ['MeinaMix', 'Anything v5', 'Counterfeit', 'Anything Diffusion'];
+export const hordeModelList = (model, { free = false } = {}) => (model === '*' ? [] : model ? [model] : free ? HORDE_AUTO_MODELS_SMALL : HORDE_AUTO_MODELS);
 
 // Feinschliff je nach Modellfamilie: Qualitäts-Tags, Negativ-Prompt, Hochskalierer.
 export function hordeTuning(models) {
@@ -303,11 +305,12 @@ const horde = {
   async generate({ prompt, negative, width, height, model, onStatus = () => {}, target = null }) {
     // Große Bilder nur, wenn das Konto genug Kudos hat – sonst kostenlose Größe.
     let free = (await hordeKudos()) < 50;
-    const models = hordeModelList(model);
-    const tune = hordeTuning(models);
-    const fast = models.length > 0 && models.every(isFast);
     let upscale = true; // kleines Gratis-Bild per Hochskalierer nachschärfen
-    const body = (isFree) => ({
+    const body = (isFree) => {
+      const models = hordeModelList(model, { free: isFree });
+      const tune = hordeTuning(models);
+      const fast = models.length > 0 && models.every(isFast);
+      return {
       prompt: `${tune.prefix}${prompt} ### ${[negative, tune.negative].filter(Boolean).join(', ')}`,
       params: {
         sampler_name: 'k_euler_a', cfg_scale: fast ? 2 : (tune.xl ? 6 : 7), steps: fast ? 8 : (isFree ? 24 : 28), karras: true, n: 1,
@@ -321,7 +324,8 @@ const horde = {
       trusted_workers: false,
       slow_workers: true,
       r2: true,
-    });
+      };
+    };
     onStatus('Auftrag wird an AI Horde geschickt…');
     let accepted = null;
     let id = null;

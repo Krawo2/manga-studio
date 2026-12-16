@@ -4,7 +4,7 @@ import * as store from './store.js';
 import * as gen from './generate.js';
 import * as ai from './ai.js';
 import { STYLES, COLOR_MODES, LAYOUTS, SHOTS, defaultLayout } from './presets.js';
-import { providerInfo, hordeModels, HORDE_AUTO_MODELS, isAnimeModel } from './imageProviders.js';
+import { providerInfo, hordeModels, HORDE_AUTO_MODELS, HORDE_AUTO_MODELS_SMALL, isAnimeModel } from './imageProviders.js';
 import { pageSvg, coverSvg, chapterTitleSvg } from './compose.js';
 import { hrefResolver, svgToPngBlob, downscale, download } from './render.js';
 import { exportPdf, pageNumber } from './export.js';
@@ -345,12 +345,12 @@ function styleRefCard() {
 // Passt das AI-Horde-Modell zu einem modernen Anime-Look?
 function modelHint() {
   const p = state.project;
-  if (p.imageProvider !== 'horde' || !p.hordeModel || HORDE_AUTO_MODELS.includes(p.hordeModel)) return null;
-  const weak = p.hordeModel === '*' || !isAnimeModel(p.hordeModel) || !/xl|illustrious|noob|pony/i.test(p.hordeModel);
+  if (p.imageProvider !== 'horde' || !p.hordeModel || [...HORDE_AUTO_MODELS, ...HORDE_AUTO_MODELS_SMALL].includes(p.hordeModel)) return null;
+  const weak = p.hordeModel === '*' || !isAnimeModel(p.hordeModel);
   if (!weak) return null;
   return el('div', { class: 'card tip', style: 'margin-top:12px' },
-    el('p', { style: 'margin:0 0 8px' }, `Eingestelltes Modell: „${p.hordeModel === '*' ? 'irgendein Modell' : p.hordeModel}“. Das ist ein älteres oder allgemeines Modell und trifft moderne Anime-Stile (klarer Strich, Cel-Shading, satte Farben) meist nicht.`),
-    el('button', { class: 'primary', onclick: () => guarded(null, () => mutate((pp) => { pp.hordeModel = ''; })) }, 'Auf „Automatisch – Anime XL“ umstellen'),
+    el('p', { style: 'margin:0 0 8px' }, `Eingestelltes Modell: „${p.hordeModel === '*' ? 'irgendein Modell' : p.hordeModel}“. Das ist kein Anime-Modell bzw. ein zufälliges und trifft Manga- und Anime-Stile meist nicht.`),
+    el('button', { class: 'primary', onclick: () => guarded(null, () => mutate((pp) => { pp.hordeModel = ''; })) }, 'Auf „Automatisch – Anime“ umstellen'),
   );
 }
 
@@ -392,7 +392,7 @@ function hordeKeyField() {
 function hordeCard() {
   const p = state.project;
   const sel = el('select', { onchange: (e) => guarded(null, () => mutate((pp) => { pp.hordeModel = e.target.value; }, { rerender: false })) },
-    el('option', { value: '' }, 'Automatisch – Anime XL (empfohlen)'),
+    el('option', { value: '' }, 'Automatisch – Anime (empfohlen)'),
     el('option', { value: '*', selected: p.hordeModel === '*' }, 'Irgendein Modell (am schnellsten, Stil zufällig)'),
     p.hordeModel && p.hordeModel !== '*' ? el('option', { value: p.hordeModel, selected: true }, p.hordeModel) : null);
   const info = el('p', { class: 'hint small' }, 'Lade die Liste, um die Modelle zu sehen, die gerade laufen.');
@@ -400,7 +400,7 @@ function hordeCard() {
     const opt = (m) => el('option', { value: m.name, selected: m.name === p.hordeModel }, `${m.name} – ${m.workers} Server${m.eta ? `, ~${m.eta < 90 ? `${m.eta} s` : `${Math.round(m.eta / 60)} Min.`}` : ''}`);
     const anime = models.filter((m) => m.anime), rest = models.filter((m) => !m.anime);
     sel.replaceChildren(
-      el('option', { value: '' }, 'Automatisch – Anime XL (empfohlen)'),
+      el('option', { value: '' }, 'Automatisch – Anime (empfohlen)'),
       el('option', { value: '*', selected: p.hordeModel === '*' }, 'Irgendein Modell (am schnellsten, Stil zufällig)'),
       anime.length ? el('optgroup', { label: 'Anime & Manga' }, anime.map(opt)) : null,
       el('optgroup', { label: 'Andere' }, rest.map(opt)),
@@ -412,7 +412,7 @@ function hordeCard() {
   if (hordeModelCache) fill(hordeModelCache); else setTimeout(() => load(null), 0);
   return el('div', { class: 'card' },
     el('h2', { style: 'margin-top:0' }, 'AI Horde – Modell'),
-    el('p', { class: 'hint' }, 'AI Horde ist kostenlos: Freiwillige stellen ihre Grafikkarten zur Verfügung. Du stehst in einer Warteschlange, ein Bild dauert je nach Andrang ein paar Sekunden bis wenige Minuten. Für Manga eignen sich die Modelle unter „Anime & Manga“. „Automatisch – Anime XL“ nimmt moderne Anime-Modelle (Hassaku XL, Nova Anime XL, Animagine XL) – beste Qualität für Manga. „Irgendein Modell“ ist schneller, aber der Stil ist dann Zufall. Ohne Kudos (Punkte) zeichnet AI Horde kostenlos bis etwa 576×576 Pixel; die App hält sich automatisch daran.'),
+    el('p', { class: 'hint' }, 'AI Horde ist kostenlos: Freiwillige stellen ihre Grafikkarten zur Verfügung. Du stehst in einer Warteschlange, ein Bild dauert je nach Andrang ein paar Sekunden bis wenige Minuten. Für Manga eignen sich die Modelle unter „Anime & Manga“. „Automatisch – Anime“ nimmt mit Kudos moderne XL-Anime-Modelle in voller Größe, ohne Kudos Anime-Modelle, die für die kleine Gratis-Größe gemacht sind (XL-Modelle zerfallen bei so kleinen Bildern). „Irgendein Modell“ ist schneller, aber der Stil ist dann Zufall. Ohne Kudos (Punkte) zeichnet AI Horde kostenlos bis etwa 576×576 Pixel; die App hält sich automatisch daran.'),
     el('div', { class: 'row' }, el('div', { style: 'flex:1' }, sel), el('button', { class: 'secondary', onclick: (e) => load(e.target) }, '🔄 Liste neu laden')),
     info,
     hordeKeyField(),

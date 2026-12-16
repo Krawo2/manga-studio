@@ -46,6 +46,7 @@ describe('Modell-Feinschliff', () => {
     const { hordeModelList, hordeTuning, HORDE_AUTO_MODELS } = await import('../src/imageProviders.js');
     expect(hordeModelList('')).toEqual(HORDE_AUTO_MODELS);
     expect(hordeModelList('*')).toEqual([]);
+    expect(hordeModelList('', { free: true }).some((m) => /xl/i.test(m))).toBe(false);
     const t = hordeTuning(hordeModelList(''));
     expect(t.xl).toBe(true);
     expect(t.prefix).toContain('masterpiece');
