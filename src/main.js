@@ -10,6 +10,7 @@ import { hrefResolver, svgToPngBlob, downscale, download } from './render.js';
 import { exportPdf, pageNumber } from './export.js';
 import { parsePlanAnswer, parseUniverseAnswer, normalizeUniverse } from './plan.js';
 import { castList, renameInPanels, VARIANT_PRESETS } from './cast.js';
+import { keepAlive, backgroundStatus, notify, registerServiceWorker } from './background.js';
 
 const state = { project: null, view: 'settings' };
 const $ = (s) => document.querySelector(s);
@@ -56,20 +57,28 @@ async function runTask(label, fn) {
   const msg = el('div', {}, 'Startet…');
   const box = el('div', { class: 'job running' }, el('strong', {}, label), msg, el('div', { class: 'bar' }, bar));
   $('#jobs').append(box);
+  // Hintergrund-Modus: App läuft weiter, auch wenn sie am Handy minimiert wird
+  const release = keepAlive(label);
+  let totals = '';
   const progress = ({ done, total, message }) => {
     if (message) msg.textContent = message;
-    if (total) { bar.className = ''; bar.style.width = `${Math.round(((done || 0) / total) * 100)}%`; }
+    if (total) { bar.className = ''; bar.style.width = `${Math.round(((done || 0) / total) * 100)}%`; totals = `${done || 0}/${total}`; }
+    backgroundStatus(`${totals ? `${totals} · ` : ''}${msg.textContent}`);
   };
   try {
     await fn(progress);
     box.className = 'job done';
     msg.textContent = 'Fertig';
     setTimeout(() => box.remove(), 3000);
+    notify(`✅ ${label} – fertig`, 'Tippe hier, um es anzusehen.');
   } catch (e) {
     console.error(e);
     box.className = 'job error';
     msg.textContent = e.message || String(e);
     setTimeout(() => box.remove(), 12000);
+    notify(`⚠️ ${label} – Problem`, msg.textContent);
+  } finally {
+    release();
   }
   await reloadProject();
 }
@@ -328,6 +337,10 @@ function hordeCard() {
     el('div', { class: 'row' }, el('div', { style: 'flex:1' }, sel), el('button', { class: 'secondary', onclick: (e) => load(e.target) }, '🔄 Liste neu laden')),
     info,
     hordeKeyField(),
+    el('label', { class: 'pick', style: 'margin-top:12px' },
+      el('input', { type: 'checkbox', checked: store.loadSettings().background !== false, onchange: (e) => { const t = store.loadSettings(); t.background = e.target.checked; store.saveSettings(t); } }),
+      el('span', {}, el('strong', {}, 'Im Hintergrund weiterzeichnen: '), 'Du kannst die App am Handy minimieren oder den Bildschirm ausschalten. Sie bleibt in der Warteschlange und meldet sich, wenn alles fertig ist. Dafür spielt sie einen unhörbaren Ton ab, und in den Benachrichtigungen erscheint „Manga Studio“ mit dem Fortschritt.'),
+    ),
     el('p', { class: 'hint small' }, 'Vorlagenbilder kann AI Horde nicht nutzen. Figuren werden nach ihrem Design-Datenblatt gezeichnet, also beschreib sie möglichst genau.'),
   );
 }
@@ -868,4 +881,15 @@ $('#importFile').addEventListener('change', (e) => guarded(null, async () => {
 $('#importBtn').addEventListener('click', () => $('#importFile').click());
 
 navigator.storage?.persist?.(); // Browser bitten, die Daten nicht automatisch zu löschen
+registerServiceWorker();
 await loadProjects();
+
+// Hat Android die App zwischendurch beendet? Dann offene AI-Horde-Aufträge abholen.
+let resuming = false;
+async function resumeJobs() {
+  if (resuming || !gen.hasOrphanedJobs()) return;
+  resuming = true;
+  try { await runTask('Offene Bilder abholen', (progress) => gen.resumeOrphanedJobs(progress)); } finally { resuming = false; }
+}
+resumeJobs();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeJobs(); });

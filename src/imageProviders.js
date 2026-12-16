@@ -2,6 +2,7 @@
 //   { prompt, negative, width, height, references: Blob[], styleReferences: Blob[], color, seedText }
 //   references = Charakter-Vorlagen, styleReferences = nur Zeichenstil (andere Figuren)
 //   model = gewähltes Modell (AI Horde), onStatus(text) = Zwischenstand (Warteschlange …)
+//   target = wohin das Bild gehört (für das Fortsetzen nach einem Neustart der App)
 // und liefert einen Bild-Blob zurück. Alle laufen direkt aus dem Browser.
 import { loadSettings } from './store.js';
 import { svgToPngBlob } from './render.js';
@@ -172,15 +173,77 @@ async function hordeJson(res, what) {
     const hint = { KudosUpfront: ' (Bild zu groß für die kostenlose Nutzung)', TooManyPrompts: ' (zu viele Aufträge gleichzeitig – stell „Panels gleichzeitig“ niedriger)', InvalidAPIKey: ' (Horde-Schlüssel prüfen)' }[json.rc] || '';
     const err = new Error(`AI Horde ${what}: ${json.message || `HTTP ${res.status}`}${hint}`);
     err.rc = json.rc;
+    err.status = res.status;
     throw err;
   }
   return json;
 }
 
+// Offene Aufträge merken (localStorage), damit sie einen Neustart der App überleben.
+// AI Horde löscht Aufträge, nach denen 10 Minuten niemand fragt.
+const PENDING_KEY = 'manga-studio-horde-jobs';
+const activeIds = new Set();
+const readPending = () => { try { return JSON.parse(localStorage.getItem(PENDING_KEY) || '[]'); } catch { return []; } };
+const writePending = (list) => localStorage.setItem(PENDING_KEY, JSON.stringify(list));
+const addPending = (job) => writePending([...readPending().filter((j) => j.id !== job.id), job]);
+const removePending = (id) => writePending(readPending().filter((j) => j.id !== id));
+
+// Aufträge, die gerade niemand in dieser Sitzung abfragt (z. B. nach einem Neustart).
+export function orphanedHordeJobs() {
+  const fresh = readPending().filter((j) => Date.now() - j.submittedAt < 70 * 60e3);
+  writePending(fresh);
+  return fresh.filter((j) => !activeIds.has(j.id));
+}
+
+// Wartet auf einen Auftrag und liefert das Bild. Fragt alle paar Sekunden nach,
+// damit der Auftrag auf dem Server nicht verfällt.
+export async function hordeWait(id, { onStatus = () => {}, startedAt = Date.now() } = {}) {
+  activeIds.add(id);
+  try {
+    let delay = 2500;
+    for (;;) {
+      await sleep(delay);
+      delay = Math.min(delay + 1000, 6000);
+      let check;
+      try {
+        check = await hordeJson(await fetch(`${HORDE_API}/generate/check/${id}`, { headers: hordeHeaders() }), 'Statusfehler');
+      } catch (e) {
+        if (e.status === 404) throw new Error('AI Horde: Der Auftrag ist abgelaufen (die App war zu lange nicht aktiv). Bitte noch einmal zeichnen.');
+        if (Date.now() - startedAt > 60 * 60e3) throw e;
+        continue; // kurzer Netzaussetzer → weiter warten
+      }
+      if (check.faulted) throw new Error('AI Horde: Der Server ist beim Zeichnen abgestürzt – bitte noch einmal versuchen.');
+      if (check.is_possible === false) {
+        fetch(`${HORDE_API}/generate/status/${id}`, { method: 'DELETE', headers: hordeHeaders() }).catch(() => {});
+        throw new Error('AI Horde: Gerade kann kein Server dieses Modell zeichnen. Wähle unter „Einstellungen & Stil“ ein anderes Modell oder „Automatisch“.');
+      }
+      if (check.done) break;
+      if (Date.now() - startedAt > 60 * 60e3) {
+        fetch(`${HORDE_API}/generate/status/${id}`, { method: 'DELETE', headers: hordeHeaders() }).catch(() => {});
+        throw new Error('AI Horde: Nach 60 Minuten noch nicht fertig – abgebrochen. Probier „Automatisch“ oder ein Modell mit mehr Servern.');
+      }
+      onStatus(check.processing ? 'Wird gerade gezeichnet…' : `In der Warteschlange${check.queue_position ? ` (Platz ${check.queue_position})` : ''}${check.wait_time ? `, noch ca. ${waitText(check.wait_time)}` : ''}…`);
+    }
+    const status = await hordeJson(await fetch(`${HORDE_API}/generate/status/${id}`, { headers: hordeHeaders() }), 'Ergebnisfehler');
+    const gen = status.generations?.[0];
+    if (!gen?.img) throw new Error('AI Horde hat kein Bild geliefert – bitte noch einmal versuchen.');
+    if (gen.censored) throw new Error('AI Horde: Das Bild wurde vom Sicherheitsfilter blockiert. Formuliere die Beschreibung etwas anders.');
+    if (/^https?:/.test(gen.img)) {
+      const img = await fetch(gen.img);
+      if (!img.ok) throw new Error(`AI Horde: Bild konnte nicht geladen werden (HTTP ${img.status})`);
+      return await img.blob();
+    }
+    return base64ToBlob(gen.img, 'image/webp');
+  } finally {
+    activeIds.delete(id);
+    removePending(id);
+  }
+}
+
 const horde = {
   label: 'AI Horde (kostenlos, Freiwilligen-Netzwerk)',
   available: () => true,
-  async generate({ prompt, negative, width, height, model, onStatus = () => {} }) {
+  async generate({ prompt, negative, width, height, model, onStatus = () => {}, target = null }) {
     // Große Bilder nur, wenn das Konto genug Kudos hat – sonst kostenlose Größe.
     let free = (await hordeKudos()) < 50;
     const fast = isFast(model || '');
@@ -214,40 +277,10 @@ const horde = {
       kudosCache = { ...kudosCache, at: Date.now(), kudos: 0 }; // für die nächsten Minuten merken
       ({ id } = await submit(true));
     }
-    const started = Date.now();
-    let delay = 2500;
-    for (;;) {
-      await sleep(delay);
-      delay = Math.min(delay + 1000, 6000);
-      let check;
-      try {
-        check = await hordeJson(await fetch(`${HORDE_API}/generate/check/${id}`, { headers: hordeHeaders() }), 'Statusfehler');
-      } catch (e) {
-        if (Date.now() - started > 60 * 60e3) throw e;
-        continue; // kurzer Netzaussetzer → weiter warten
-      }
-      if (check.faulted) throw new Error('AI Horde: Der Server ist beim Zeichnen abgestürzt – bitte noch einmal versuchen.');
-      if (check.is_possible === false) {
-        fetch(`${HORDE_API}/generate/status/${id}`, { method: 'DELETE', headers: hordeHeaders() }).catch(() => {});
-        throw new Error('AI Horde: Gerade kann kein Server dieses Modell zeichnen. Wähle unter „Einstellungen & Stil“ ein anderes Modell oder „Automatisch“.');
-      }
-      if (check.done) break;
-      if (Date.now() - started > 60 * 60e3) {
-        fetch(`${HORDE_API}/generate/status/${id}`, { method: 'DELETE', headers: hordeHeaders() }).catch(() => {});
-        throw new Error('AI Horde: Nach 60 Minuten noch nicht fertig – abgebrochen. Probier „Automatisch“ oder ein Modell mit mehr Servern.');
-      }
-      onStatus(check.processing ? 'Wird gerade gezeichnet…' : `In der Warteschlange${check.queue_position ? ` (Platz ${check.queue_position})` : ''}${check.wait_time ? `, noch ca. ${waitText(check.wait_time)}` : ''}…`);
-    }
-    const status = await hordeJson(await fetch(`${HORDE_API}/generate/status/${id}`, { headers: hordeHeaders() }), 'Ergebnisfehler');
-    const gen = status.generations?.[0];
-    if (!gen?.img) throw new Error('AI Horde hat kein Bild geliefert – bitte noch einmal versuchen.');
-    if (gen.censored) throw new Error('AI Horde: Das Bild wurde vom Sicherheitsfilter blockiert. Formuliere die Beschreibung etwas anders.');
-    if (/^https?:/.test(gen.img)) {
-      const img = await fetch(gen.img);
-      if (!img.ok) throw new Error(`AI Horde: Bild konnte nicht geladen werden (HTTP ${img.status})`);
-      return img.blob();
-    }
-    return base64ToBlob(gen.img, 'image/webp');
+    const startedAt = Date.now();
+    activeIds.add(id);
+    if (target) addPending({ id, target, submittedAt: startedAt });
+    return hordeWait(id, { onStatus, startedAt });
   },
 };
 

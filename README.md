@@ -28,6 +28,8 @@ Ohne Kudos (Punkte) zeichnet AI Horde bei Andrang nur bis etwa 576×576 Pixel ko
 
 AI Horde kann keine Vorlagenbilder verarbeiten; die Figuren werden nach ihrem Design-Datenblatt gezeichnet.
 
+**Im Hintergrund weiterzeichnen:** Während gezeichnet wird, darf die App am Handy minimiert oder der Bildschirm aus sein. Damit der Browser die Seite nicht einfriert, spielt sie einen unhörbaren Ton ab (Medien-Benachrichtigung „Manga Studio“ mit Fortschritt) und meldet sich per Benachrichtigung, wenn alles fertig ist. Wird die App trotzdem beendet, holt sie offene Aufträge beim nächsten Öffnen ab – AI Horde hebt sie etwa 10 Minuten auf. Abschaltbar unter „Einstellungen & Stil“ → „AI Horde“.
+
 ## Daten und Schlüssel
 
 - Projekte und Bilder liegen in **IndexedDB im Browser**. Mach regelmäßig unter „Export & Sicherung“ eine Sicherung.
@@ -76,6 +78,7 @@ Jeder Push auf `main` baut die App und veröffentlicht sie über `.github/workfl
 src/main.js            Oberfläche
 src/claude.js          Claude: Charakteranalyse, Versionen, Universum, Kapitelplanung (JSON-Schema), Cover-Motive
 src/cast.js            Figuren und ihre Versionen (Namen, Referenzbilder)
+src/background.js      Hintergrund-Modus fürs Handy, Benachrichtigungen
 src/imageProviders.js  Bildgeneratoren (Platzhalter, AI Horde, OpenAI, Stable Diffusion)
 src/generate.js        Generierungs-Pipeline
 src/compose.js         Seiten/Cover als SVG: Panels, Rahmen, Sprechblasen, Titel

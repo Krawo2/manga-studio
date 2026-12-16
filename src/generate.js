@@ -1,7 +1,7 @@
 // Generierungs-Pipeline. Alle Funktionen melden Fortschritt über progress({done,total,message}).
 import { STYLES, COLOR_MODES, PAGE, panelRects, defaultLayout } from './presets.js';
 import { updateProject, loadProject, saveImage, getImage, deleteImage, findChapter, newId, loadSettings } from './store.js';
-import { getProvider } from './imageProviders.js';
+import { getProvider, orphanedHordeJobs, hordeWait } from './imageProviders.js';
 import * as claude from './claude.js';
 import { normalizePages } from './plan.js';
 import { resolveCast, styleExampleIds } from './cast.js';
@@ -51,7 +51,7 @@ function targetSize(w, h) {
   return { width: Math.round(w * s), height: Math.round(h * s) };
 }
 
-async function renderImage(project, { prompt, characters, width, height, seedText, onStatus }) {
+async function renderImage(project, { prompt, characters, width, height, seedText, onStatus, target }) {
   const provider = getProvider(project.imageProvider);
   const openai = project.imageProvider === 'openai';
   const references = openai ? await referenceImages(project, characters) : [];
@@ -66,6 +66,7 @@ async function renderImage(project, { prompt, characters, width, height, seedTex
     styleReferences,
     model: project.hordeModel || '',
     onStatus,
+    target,
     color: project.colorMode === 'color' || project.colorMode === 'watercolor',
     seedText,
   });
@@ -112,13 +113,9 @@ export async function generatePanel(projectId, chapterId, pageId, panelId, onSta
     ...targetSize(rect.w, rect.h),
     seedText: panel.id,
     onStatus,
+    target: { kind: 'panel', projectId, chapterId, pageId, panelId },
   });
-  let old = null;
-  await updateProject(projectId, (p) => {
-    const pn = findChapter(p, chapterId).pages.find((x) => x.id === pageId)?.panels.find((x) => x.id === panelId);
-    if (pn) { old = pn.image; pn.image = image; }
-  });
-  if (old && old !== image) await deleteImage(old);
+  await applyImage({ kind: 'panel', projectId, chapterId, pageId, panelId }, image);
   return image;
 }
 
@@ -163,12 +160,8 @@ export async function generateCover(projectId, kind, { idea, prompt: givenPrompt
   progress({ message: 'Bild wird gezeichnet…' });
   const chars = project.characters.map((c) => c.name);
   const fullPrompt = buildPrompt(project, prompt, chars.filter((n) => prompt.includes(n)), null);
-  const image = await renderImage(project, { prompt: fullPrompt, characters: chars.filter((n) => prompt.includes(n)), width: 724, height: 1024, seedText: kind + Date.now(), onStatus: (message) => progress({ message }) });
-  const old = project.covers[kind]?.image;
-  await updateProject(projectId, (p) => {
-    p.covers[kind] = { ...p.covers[kind], prompt, image };
-  });
-  if (old) await deleteImage(old);
+  const image = await renderImage(project, { prompt: fullPrompt, characters: chars.filter((n) => prompt.includes(n)), width: 724, height: 1024, seedText: kind + Date.now(), onStatus: (message) => progress({ message }), target: { kind: 'cover', projectId, cover: kind, prompt } });
+  await applyImage({ kind: 'cover', projectId, cover: kind, prompt }, image);
 }
 
 export async function generateChapterTitle(projectId, chapterId, { idea, prompt: givenPrompt } = {}, progress = noop) {
@@ -181,12 +174,8 @@ export async function generateChapterTitle(projectId, chapterId, { idea, prompt:
   }
   progress({ message: 'Bild wird gezeichnet…' });
   const chars = project.characters.map((c) => c.name).filter((n) => prompt.includes(n));
-  const image = await renderImage(project, { prompt: buildPrompt(project, prompt, chars, null), characters: chars, width: 724, height: 1024, seedText: chapterId + Date.now(), onStatus: (message) => progress({ message }) });
-  const old = chapter.titleImage?.image;
-  await updateProject(projectId, (p) => {
-    findChapter(p, chapterId).titleImage = { prompt, image };
-  });
-  if (old) await deleteImage(old);
+  const image = await renderImage(project, { prompt: buildPrompt(project, prompt, chars, null), characters: chars, width: 724, height: 1024, seedText: chapterId + Date.now(), onStatus: (message) => progress({ message }), target: { kind: 'chapterTitle', projectId, chapterId, prompt } });
+  await applyImage({ kind: 'chapterTitle', projectId, chapterId, prompt }, image);
 }
 
 // --- Charakterbild aus der Beschreibung --------------------------------------
@@ -217,15 +206,63 @@ export async function generateCharacterImage(projectId, characterId, variantId =
     styleReferences: styleRefs,
     model: project.hordeModel || '',
     onStatus: (message) => progress({ message }),
+    target: { kind: 'character', projectId, characterId, variantId },
     color: project.colorMode === 'color' || project.colorMode === 'watercolor',
     seedText: `${entry.key}${Date.now()}`,
   });
   const image = await saveImage(blob);
-  await updateProject(projectId, (p) => {
-    const cc = p.characters.find((x) => x.id === characterId);
-    const target = variantId ? (cc.variants || []).find((x) => x.id === variantId) : cc;
-    target.images = [...(target.images || []), image];
-    p.aiImages = [...(p.aiImages || []), image];
-  });
+  await applyImage({ kind: 'character', projectId, characterId, variantId }, image);
   return image;
+}
+
+// --- Bild an seinen Platz legen ------------------------------------------------
+// Gemeinsam für den normalen Ablauf und das Fortsetzen nach einem Neustart.
+async function applyImage(target, image) {
+  let old = null;
+  let placed = false;
+  await updateProject(target.projectId, (p) => {
+    if (target.kind === 'panel') {
+      const pn = p.chapters.find((c) => c.id === target.chapterId)?.pages.find((x) => x.id === target.pageId)?.panels.find((x) => x.id === target.panelId);
+      if (pn) { old = pn.image; pn.image = image; placed = true; }
+    } else if (target.kind === 'cover') {
+      old = p.covers[target.cover]?.image;
+      p.covers[target.cover] = { ...p.covers[target.cover], prompt: target.prompt, image };
+      placed = true;
+    } else if (target.kind === 'chapterTitle') {
+      const ch = p.chapters.find((c) => c.id === target.chapterId);
+      if (ch) { old = ch.titleImage?.image; ch.titleImage = { prompt: target.prompt, image }; placed = true; }
+    } else if (target.kind === 'character') {
+      const cc = p.characters.find((x) => x.id === target.characterId);
+      const t = target.variantId ? (cc?.variants || []).find((x) => x.id === target.variantId) : cc;
+      if (t) { t.images = [...(t.images || []), image]; p.aiImages = [...(p.aiImages || []), image]; placed = true; }
+    }
+  });
+  if (old && old !== image) await deleteImage(old);
+  if (!placed) await deleteImage(image); // Ziel wurde inzwischen gelöscht
+  return placed;
+}
+
+// --- Aufträge nach einem Neustart der App fortsetzen ------------------------------
+export function hasOrphanedJobs() {
+  return orphanedHordeJobs().length > 0;
+}
+
+export async function resumeOrphanedJobs(progress = noop) {
+  const jobs = orphanedHordeJobs();
+  if (!jobs.length) return 0;
+  let done = 0;
+  const failures = [];
+  progress({ total: jobs.length, done: 0, message: `${jobs.length} offene(r) Auftrag/Aufträge werden abgeholt…` });
+  await Promise.all(jobs.map(async (job) => {
+    try {
+      const blob = await hordeWait(job.id, { startedAt: job.submittedAt, onStatus: (msg) => progress({ message: msg }) });
+      await applyImage(job.target, await saveImage(blob));
+    } catch (e) {
+      failures.push(e.message);
+    }
+    done++;
+    progress({ done, message: `${done} von ${jobs.length} abgeholt` });
+  }));
+  if (failures.length) throw new Error(`${failures.length} Auftrag/Aufträge verloren: ${failures[0]}`);
+  return jobs.length;
 }
