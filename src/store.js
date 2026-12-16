@@ -68,7 +68,8 @@ export function blankProject(title = 'Mein Manga') {
     style: 'shonen',
     colorMode: 'bw',
     readingDirection: 'rtl',
-    imageProvider: 'placeholder',
+    imageProvider: 'horde',
+    hordeModel: '',
     worldNotes: '',
     characters: [],
     chapters: [],
@@ -132,8 +133,8 @@ export function findChapter(p, chapterId) {
 
 const SETTINGS_KEY = 'manga-studio-settings';
 export function loadSettings() {
-  try { return { anthropicKey: '', openaiKey: '', openaiModel: 'gpt-image-1', openaiQuality: 'medium', a1111Url: '', concurrency: 2, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; }
-  catch { return { anthropicKey: '', openaiKey: '', openaiModel: 'gpt-image-1', openaiQuality: 'medium', a1111Url: '', concurrency: 2 }; }
+  try { return { anthropicKey: '', openaiKey: '', openaiModel: 'gpt-image-1', openaiQuality: 'medium', a1111Url: '', hordeKey: '', concurrency: 2, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; }
+  catch { return { anthropicKey: '', openaiKey: '', openaiModel: 'gpt-image-1', openaiQuality: 'medium', a1111Url: '', hordeKey: '', concurrency: 2 }; }
 }
 export function saveSettings(s) {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));

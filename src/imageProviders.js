@@ -1,6 +1,7 @@
 // Austauschbare Bildgeneratoren. Jeder bekommt
 //   { prompt, negative, width, height, references: Blob[], styleReferences: Blob[], color, seedText }
 //   references = Charakter-Vorlagen, styleReferences = nur Zeichenstil (andere Figuren)
+//   model = gewähltes Modell (AI Horde), onStatus(text) = Zwischenstand (Warteschlange …)
 // und liefert einen Bild-Blob zurück. Alle laufen direkt aus dem Browser.
 import { loadSettings } from './store.js';
 import { svgToPngBlob } from './render.js';
@@ -109,6 +110,111 @@ const openai = {
   },
 };
 
+// --- AI Horde: kostenlos, Grafikkarten von Freiwilligen (aihorde.net) --------
+// Ohne Konto mit dem anonymen Schlüssel; ein kostenloser eigener Schlüssel bringt
+// Vorrang in der Warteschlange. Ablauf: Auftrag abschicken → Status abfragen → Bild holen.
+export const HORDE_API = 'https://aihorde.net/api/v2';
+const HORDE_ANON = '0000000000';
+const hordeHeaders = () => ({ apikey: loadSettings().hordeKey || HORDE_ANON, 'Client-Agent': 'manga-web-app:1.0:anonymous' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Modelle mit eindeutig erotischem Schwerpunkt blenden wir in der Auswahl ganz aus.
+export const isAdultModel = (name) => /nsfw|hentai|ntr\b|porn|furry/i.test(name);
+export const isAnimeModel = (name) => !isAdultModel(name) && /anim|anything|counterfeit|meina|waifu|manga|aam|toon|cartoon|kawai|niji|illustrious|noob|hassaku/i.test(name);
+const isXL = (name) => /xl|pony|illustrious|noob|flux|sd3/i.test(name);
+const isFast = (name) => /turbo|lightning|hyper|schnell/i.test(name);
+
+// Größe passend zum Modell: SDXL ~1 Megapixel, ältere Modelle ~0,6 MP, immer Vielfache von 64.
+export function hordeSize(width, height, model) {
+  const target = isXL(model || '') ? 1024 * 1024 : (model ? 640 * 640 : 704 * 704);
+  const scale = Math.sqrt(target / (width * height));
+  const round = (v) => Math.max(320, Math.floor((v * scale) / 64) * 64);
+  return { width: round(width), height: round(height) };
+}
+
+export async function hordeModels() {
+  const res = await fetch(`${HORDE_API}/status/models?type=image`, { headers: { 'Client-Agent': hordeHeaders()['Client-Agent'] } });
+  if (!res.ok) throw new Error(`AI Horde nicht erreichbar (HTTP ${res.status})`);
+  const list = await res.json();
+  return list.filter((m) => m.count > 0 && !isAdultModel(m.name)).map((m) => ({ name: m.name, workers: m.count, queued: m.queued || 0, eta: m.eta || 0, anime: isAnimeModel(m.name) }))
+    .sort((a, b) => b.anime - a.anime || b.workers - a.workers);
+}
+
+async function hordeJson(res, what) {
+  let json = {};
+  try { json = await res.json(); } catch { /* leer */ }
+  if (!res.ok) {
+    if (/anonymous/i.test(json.message || '') && !loadSettings().hordeKey) {
+      throw new Error('AI Horde ist für anonyme Nutzer gerade voll. Hol dir einen kostenlosen Schlüssel auf aihorde.net/register und trag ihn unter „Einstellungen & Stil“ → „AI Horde“ ein. Dann geht es sofort und schneller.');
+    }
+    const hint = { KudosUpfront: ' (Bild zu groß für anonyme Nutzung – nimm ein anderes Modell)', TooManyPrompts: ' (zu viele Aufträge gleichzeitig – stell „Panels gleichzeitig“ niedriger)', InvalidAPIKey: ' (Horde-Schlüssel prüfen)' }[json.rc] || '';
+    throw new Error(`AI Horde ${what}: ${json.message || `HTTP ${res.status}`}${hint}`);
+  }
+  return json;
+}
+
+const horde = {
+  label: 'AI Horde (kostenlos, Freiwilligen-Netzwerk)',
+  available: () => true,
+  async generate({ prompt, negative, width, height, model, onStatus = () => {} }) {
+    const size = hordeSize(width, height, model);
+    const fast = isFast(model || '');
+    const body = {
+      prompt: negative ? `${prompt} ### ${negative}` : prompt,
+      params: { sampler_name: 'k_euler_a', cfg_scale: fast ? 2 : 7, steps: fast ? 8 : 28, karras: true, n: 1, ...size },
+      models: model ? [model] : [],
+      nsfw: false,
+      censor_nsfw: true,
+      replacement_filter: true,
+      trusted_workers: false,
+      slow_workers: true,
+      r2: true,
+    };
+    onStatus('Auftrag wird an AI Horde geschickt…');
+    let res;
+    try {
+      res = await fetch(`${HORDE_API}/generate/async`, { method: 'POST', headers: { ...hordeHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    } catch {
+      throw new Error('AI Horde nicht erreichbar. Bist du online?');
+    }
+    const { id } = await hordeJson(res, 'hat den Auftrag abgelehnt');
+    const started = Date.now();
+    let delay = 2500;
+    for (;;) {
+      await sleep(delay);
+      delay = Math.min(delay + 1000, 6000);
+      let check;
+      try {
+        check = await hordeJson(await fetch(`${HORDE_API}/generate/check/${id}`, { headers: hordeHeaders() }), 'Statusfehler');
+      } catch (e) {
+        if (Date.now() - started > 20 * 60e3) throw e;
+        continue; // kurzer Netzaussetzer → weiter warten
+      }
+      if (check.faulted) throw new Error('AI Horde: Der Server ist beim Zeichnen abgestürzt – bitte noch einmal versuchen.');
+      if (check.is_possible === false) {
+        fetch(`${HORDE_API}/generate/status/${id}`, { method: 'DELETE', headers: hordeHeaders() }).catch(() => {});
+        throw new Error('AI Horde: Gerade kann kein Server dieses Modell zeichnen. Wähle unter „Einstellungen & Stil“ ein anderes Modell oder „Automatisch“.');
+      }
+      if (check.done) break;
+      if (Date.now() - started > 20 * 60e3) {
+        fetch(`${HORDE_API}/generate/status/${id}`, { method: 'DELETE', headers: hordeHeaders() }).catch(() => {});
+        throw new Error('AI Horde: Nach 20 Minuten noch nicht fertig – abgebrochen. Später noch einmal versuchen.');
+      }
+      onStatus(check.processing ? 'Wird gerade gezeichnet…' : `In der Warteschlange${check.queue_position ? ` (Platz ${check.queue_position})` : ''}${check.wait_time ? `, noch ca. ${check.wait_time} s` : ''}…`);
+    }
+    const status = await hordeJson(await fetch(`${HORDE_API}/generate/status/${id}`, { headers: hordeHeaders() }), 'Ergebnisfehler');
+    const gen = status.generations?.[0];
+    if (!gen?.img) throw new Error('AI Horde hat kein Bild geliefert – bitte noch einmal versuchen.');
+    if (gen.censored) throw new Error('AI Horde: Das Bild wurde vom Sicherheitsfilter blockiert. Formuliere die Beschreibung etwas anders.');
+    if (/^https?:/.test(gen.img)) {
+      const img = await fetch(gen.img);
+      if (!img.ok) throw new Error(`AI Horde: Bild konnte nicht geladen werden (HTTP ${img.status})`);
+      return img.blob();
+    }
+    return base64ToBlob(gen.img, 'image/webp');
+  },
+};
+
 // --- Lokales Stable Diffusion (AUTOMATIC1111 / Forge) ----------------------
 // Start mit: --api --cors-allow-origins=<Adresse dieser Seite>
 const automatic1111 = {
@@ -134,7 +240,7 @@ const automatic1111 = {
   },
 };
 
-export const PROVIDERS = { placeholder, openai, automatic1111 };
+export const PROVIDERS = { placeholder, horde, openai, automatic1111 };
 
 export function providerInfo() {
   return Object.fromEntries(Object.entries(PROVIDERS).map(([id, p]) => [id, { label: p.label, available: p.available() }]));

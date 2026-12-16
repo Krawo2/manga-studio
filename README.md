@@ -16,6 +16,16 @@ Sie läuft komplett im Browser und wird über GitHub Pages veröffentlicht. Es g
 - **Cover**: Frontcover, Farbseite/Coverpage, Rückseite mit Klappentext und ein Titelbild pro Kapitel.
 - **Export**: einzelne Seiten als PNG oder der ganze Band als PDF (B5). **Sicherung**: das Projekt inklusive Bilder als JSON-Datei, auch zum Übertragen auf ein anderes Gerät.
 
+## Kostenlose Bilder mit AI Horde
+
+Neue Projekte zeichnen standardmäßig mit **AI Horde** (aihorde.net), einem kostenlosen Netzwerk aus Freiwilligen-Grafikkarten.
+
+1. Auf [aihorde.net/register](https://aihorde.net/register) kostenlos einen Schlüssel holen (Google/Discord/GitHub oder nur Benutzername, keine Kreditkarte).
+2. In der App unter „Einstellungen & Stil“ → „AI Horde“ einfügen. Ohne Schlüssel ist der anonyme Zugang meist überlastet.
+3. Ein Modell wählen, für Manga am besten aus „Anime & Manga“. Ein Bild dauert je nach Andrang Sekunden bis wenige Minuten.
+
+AI Horde kann keine Vorlagenbilder verarbeiten; die Figuren werden nach ihrem Design-Datenblatt gezeichnet.
+
 ## Daten und Schlüssel
 
 - Projekte und Bilder liegen in **IndexedDB im Browser**. Mach regelmäßig unter „Export & Sicherung“ eine Sicherung.
@@ -64,7 +74,7 @@ Jeder Push auf `main` baut die App und veröffentlicht sie über `.github/workfl
 src/main.js            Oberfläche
 src/claude.js          Claude: Charakteranalyse, Versionen, Universum, Kapitelplanung (JSON-Schema), Cover-Motive
 src/cast.js            Figuren und ihre Versionen (Namen, Referenzbilder)
-src/imageProviders.js  Bildgeneratoren (Platzhalter, OpenAI, Stable Diffusion) – leicht erweiterbar
+src/imageProviders.js  Bildgeneratoren (Platzhalter, AI Horde, OpenAI, Stable Diffusion)
 src/generate.js        Generierungs-Pipeline
 src/compose.js         Seiten/Cover als SVG: Panels, Rahmen, Sprechblasen, Titel
 src/render.js          SVG → PNG im Browser, Bild-Hilfen

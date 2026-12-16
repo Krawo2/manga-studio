@@ -4,7 +4,7 @@ import * as store from './store.js';
 import * as gen from './generate.js';
 import * as claude from './claude.js';
 import { STYLES, COLOR_MODES, LAYOUTS, SHOTS, defaultLayout } from './presets.js';
-import { providerInfo } from './imageProviders.js';
+import { providerInfo, hordeModels } from './imageProviders.js';
 import { pageSvg, coverSvg, chapterTitleSvg } from './compose.js';
 import { hrefResolver, svgToPngBlob, downscale, download } from './render.js';
 import { exportPdf, pageNumber } from './export.js';
@@ -234,6 +234,7 @@ function viewKeys() {
       el('h2', { style: 'margin-top:0' }, 'Bildgenerator'),
       el('p', { class: 'hint' }, 'Claude kann Bilder verstehen, aber nicht zeichnen. Deshalb brauchst du für echte Panels einen Bildgenerator. Welcher genutzt wird, stellst du pro Projekt unter „Einstellungen & Stil“ ein.'),
       el('div', { class: 'grid2' },
+        field('AI-Horde-Schlüssel (optional, kostenlos auf aihorde.net/register) – ohne Schlüssel anonym', input('hordeKey', { type: 'password', placeholder: 'leer = anonym', autocomplete: 'off' })),
         field('OpenAI-API-Schlüssel (platform.openai.com) – nutzt Charakterbilder als Referenz', input('openaiKey', { type: 'password', placeholder: 'sk-…', autocomplete: 'off' })),
         field('OpenAI-Bildmodell', input('openaiModel')),
         field('OpenAI-Qualität', el('select', { onchange: (e) => { s.openaiQuality = e.target.value; store.saveSettings(s); } }, options({ low: 'niedrig (günstig)', medium: 'mittel', high: 'hoch (teuer)' }, s.openaiQuality))),
@@ -267,6 +268,7 @@ function viewSettings() {
       field('Leserichtung', select('readingDirection', { rtl: 'Rechts → links (japanisch)', ltr: 'Links → rechts (westlich)' })),
       field('Bildgenerator', select('imageProvider', providers)),
     ),
+    p.imageProvider === 'horde' ? hordeCard() : null,
     el('div', { class: 'card' },
       el('label', { class: 'pick' },
         el('input', { type: 'checkbox', checked: p.styleFromOthers !== false, onchange: (e) => guarded(null, () => mutate((pp) => { pp.styleFromOthers = e.target.checked; }, { rerender: false })) }),
@@ -284,6 +286,50 @@ function viewSettings() {
       }) }, 'Projekt löschen'),
     ),
   ];
+}
+
+// --- AI Horde: Modellwahl -----------------------------------------------------
+let hordeModelCache = null;
+function hordeKeyField() {
+  const s = store.loadSettings();
+  const has = Boolean(s.hordeKey);
+  return el('div', { class: has ? '' : 'card tip', style: 'margin-top:12px' },
+    field(has ? 'Dein AI-Horde-Schlüssel ✓' : 'Kostenloser AI-Horde-Schlüssel (empfohlen)', el('input', { type: 'password', value: s.hordeKey, placeholder: 'hier einfügen', autocomplete: 'off', onchange: (e) => { const t = store.loadSettings(); t.hordeKey = e.target.value.trim(); store.saveSettings(t); render(); } })),
+    has ? null : el('ol', { class: 'steps' },
+      el('li', {}, 'Öffne ', el('a', { href: 'https://aihorde.net/register', target: '_blank', rel: 'noopener' }, 'aihorde.net/register'), '. Ohne Kreditkarte, ohne Kosten.'),
+      el('li', {}, 'Melde dich mit Google, Discord oder GitHub an, oder wähle einen Benutzernamen.'),
+      el('li', {}, 'Kopiere den angezeigten Schlüssel (API Key) und füge ihn oben ein. Bewahre ihn gut auf; er wird nur einmal angezeigt.'),
+    ),
+    has ? null : el('p', { class: 'hint small' }, 'Ohne Schlüssel ist AI Horde für anonyme Nutzer oft voll. Mit Schlüssel kommst du rein und wirst mit der Zeit schneller bedient. Der Schlüssel bleibt nur in diesem Browser.'),
+  );
+}
+function hordeCard() {
+  const p = state.project;
+  const sel = el('select', { onchange: (e) => guarded(null, () => mutate((pp) => { pp.hordeModel = e.target.value; }, { rerender: false })) },
+    el('option', { value: '' }, 'Automatisch – irgendein freies Modell (am schnellsten)'),
+    p.hordeModel ? el('option', { value: p.hordeModel, selected: true }, p.hordeModel) : null);
+  const info = el('p', { class: 'hint small' }, 'Lade die Liste, um die Modelle zu sehen, die gerade laufen.');
+  const fill = (models) => {
+    const opt = (m) => el('option', { value: m.name, selected: m.name === p.hordeModel }, `${m.name} – ${m.workers} Server${m.eta ? `, ~${m.eta} s` : ''}`);
+    const anime = models.filter((m) => m.anime), rest = models.filter((m) => !m.anime);
+    sel.replaceChildren(
+      el('option', { value: '' }, 'Automatisch – irgendein freies Modell (am schnellsten)'),
+      anime.length ? el('optgroup', { label: 'Anime & Manga' }, anime.map(opt)) : null,
+      el('optgroup', { label: 'Andere' }, rest.map(opt)),
+      p.hordeModel && !models.some((m) => m.name === p.hordeModel) ? el('option', { value: p.hordeModel, selected: true }, `${p.hordeModel} (gerade offline)`) : null,
+    );
+    info.textContent = `${models.length} Modelle online, davon ${anime.length} für Anime/Manga. Mehr Server = kürzere Wartezeit.`;
+  };
+  const load = (btn) => guarded(btn, async () => { hordeModelCache = await hordeModels(); fill(hordeModelCache); });
+  if (hordeModelCache) fill(hordeModelCache); else setTimeout(() => load(null), 0);
+  return el('div', { class: 'card' },
+    el('h2', { style: 'margin-top:0' }, 'AI Horde – Modell'),
+    el('p', { class: 'hint' }, 'AI Horde ist kostenlos: Freiwillige stellen ihre Grafikkarten zur Verfügung. Du stehst in einer Warteschlange, ein Bild dauert je nach Andrang ein paar Sekunden bis wenige Minuten. Für Manga eignen sich die Modelle unter „Anime & Manga“. Probier ruhig ein paar aus.'),
+    el('div', { class: 'row' }, el('div', { style: 'flex:1' }, sel), el('button', { class: 'secondary', onclick: (e) => load(e.target) }, '🔄 Liste neu laden')),
+    info,
+    hordeKeyField(),
+    el('p', { class: 'hint small' }, 'Vorlagenbilder kann AI Horde nicht nutzen. Figuren werden nach ihrem Design-Datenblatt gezeichnet, also beschreib sie möglichst genau.'),
+  );
 }
 
 const showUniverseTip = (ch) => Boolean(!state.project.universe?.name && ch.story?.trim() && !state.project.universeChecked);
@@ -684,7 +730,7 @@ function pageEditor(ch, page, index) {
       el('select', { style: 'width:auto', onchange: (e) => { pn.shot = e.target.value; } }, SHOTS.map((s) => el('option', { value: s, selected: s === pn.shot }, s))),
       pn.id ? el('button', { class: 'small', title: 'Panel neu zeichnen', onclick: (e) => guarded(e.target, async () => {
         await save();
-        await runTask('Panel zeichnen', async (progress) => { progress({ total: 1, message: 'Panel wird gezeichnet…' }); await gen.generatePanel(pid, ch.id, page.id, pn.id); });
+        await runTask('Panel zeichnen', async (progress) => { progress({ total: 1, message: 'Panel wird gezeichnet…' }); await gen.generatePanel(pid, ch.id, page.id, pn.id, (message) => progress({ message })); });
       }) }, '🎨 zeichnen') : null,
       draft.panels.length > 1 ? el('button', { class: 'small danger', title: 'Panel entfernen', onclick: () => guarded(null, async () => {
         const [removed] = draft.panels.splice(i, 1);

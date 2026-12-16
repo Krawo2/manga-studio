@@ -51,7 +51,7 @@ function targetSize(w, h) {
   return { width: Math.round(w * s), height: Math.round(h * s) };
 }
 
-async function renderImage(project, { prompt, characters, width, height, seedText }) {
+async function renderImage(project, { prompt, characters, width, height, seedText, onStatus }) {
   const provider = getProvider(project.imageProvider);
   const openai = project.imageProvider === 'openai';
   const references = openai ? await referenceImages(project, characters) : [];
@@ -64,6 +64,8 @@ async function renderImage(project, { prompt, characters, width, height, seedTex
     height,
     references,
     styleReferences,
+    model: project.hordeModel || '',
+    onStatus,
     color: project.colorMode === 'color' || project.colorMode === 'watercolor',
     seedText,
   });
@@ -97,7 +99,7 @@ export async function applyPlan(projectId, chapterId, plannedPages) {
 
 // --- Panel-Bilder ---------------------------------------------------------
 
-export async function generatePanel(projectId, chapterId, pageId, panelId) {
+export async function generatePanel(projectId, chapterId, pageId, panelId, onStatus) {
   const project = await loadProject(projectId);
   const chapter = findChapter(project, chapterId);
   const page = chapter.pages.find((p) => p.id === pageId);
@@ -109,6 +111,7 @@ export async function generatePanel(projectId, chapterId, pageId, panelId) {
     characters: panel.characters,
     ...targetSize(rect.w, rect.h),
     seedText: panel.id,
+    onStatus,
   });
   let old = null;
   await updateProject(projectId, (p) => {
@@ -125,15 +128,18 @@ export async function generateChapterImages(projectId, chapterId, { onlyMissing 
   const todo = [];
   for (const page of chapter.pages) for (const panel of page.panels) if (!onlyMissing || !panel.image) todo.push([page.id, panel.id]);
   progress({ total: todo.length, done: 0, message: `${todo.length} Panels werden gezeichnet…` });
-  const concurrency = Math.max(1, Number(loadSettings().concurrency) || 2);
+  // AI Horde: anonym nicht zu viele Aufträge gleichzeitig, sonst „TooManyPrompts“
+  const max = project.imageProvider === 'horde' ? 3 : 6;
+  const concurrency = Math.min(max, Math.max(1, Number(loadSettings().concurrency) || 2));
   let next = 0;
   let finished = 0;
   const failures = [];
   async function worker() {
     while (next < todo.length) {
+      const n = next + 1;
       const [pageId, panelId] = todo[next++];
       try {
-        await generatePanel(projectId, chapterId, pageId, panelId);
+        await generatePanel(projectId, chapterId, pageId, panelId, (msg) => progress({ message: `Panel ${n}/${todo.length}: ${msg}` }));
       } catch (e) {
         failures.push(e.message);
       }
@@ -157,7 +163,7 @@ export async function generateCover(projectId, kind, { idea, prompt: givenPrompt
   progress({ message: 'Bild wird gezeichnet…' });
   const chars = project.characters.map((c) => c.name);
   const fullPrompt = buildPrompt(project, prompt, chars.filter((n) => prompt.includes(n)), null);
-  const image = await renderImage(project, { prompt: fullPrompt, characters: chars.filter((n) => prompt.includes(n)), width: 724, height: 1024, seedText: kind + Date.now() });
+  const image = await renderImage(project, { prompt: fullPrompt, characters: chars.filter((n) => prompt.includes(n)), width: 724, height: 1024, seedText: kind + Date.now(), onStatus: (message) => progress({ message }) });
   const old = project.covers[kind]?.image;
   await updateProject(projectId, (p) => {
     p.covers[kind] = { ...p.covers[kind], prompt, image };
@@ -175,7 +181,7 @@ export async function generateChapterTitle(projectId, chapterId, { idea, prompt:
   }
   progress({ message: 'Bild wird gezeichnet…' });
   const chars = project.characters.map((c) => c.name).filter((n) => prompt.includes(n));
-  const image = await renderImage(project, { prompt: buildPrompt(project, prompt, chars, null), characters: chars, width: 724, height: 1024, seedText: chapterId + Date.now() });
+  const image = await renderImage(project, { prompt: buildPrompt(project, prompt, chars, null), characters: chars, width: 724, height: 1024, seedText: chapterId + Date.now(), onStatus: (message) => progress({ message }) });
   const old = chapter.titleImage?.image;
   await updateProject(projectId, (p) => {
     findChapter(p, chapterId).titleImage = { prompt, image };
@@ -209,6 +215,8 @@ export async function generateCharacterImage(projectId, characterId, variantId =
     height: 1024,
     references: refs,
     styleReferences: styleRefs,
+    model: project.hordeModel || '',
+    onStatus: (message) => progress({ message }),
     color: project.colorMode === 'color' || project.colorMode === 'watercolor',
     seedText: `${entry.key}${Date.now()}`,
   });
