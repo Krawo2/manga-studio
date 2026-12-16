@@ -6,6 +6,7 @@
 // und liefert einen Bild-Blob zurück. Alle laufen direkt aus dem Browser.
 import { loadSettings } from './store.js';
 import { svgToPngBlob } from './render.js';
+import { comfyui } from './comfy.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -372,7 +373,7 @@ const automatic1111 = {
   },
 };
 
-export const PROVIDERS = { placeholder, horde, openai, automatic1111 };
+export const PROVIDERS = { comfyui, horde, placeholder, openai, automatic1111 };
 
 export function providerInfo() {
   return Object.fromEntries(Object.entries(PROVIDERS).map(([id, p]) => [id, { label: p.label, available: p.available() }]));

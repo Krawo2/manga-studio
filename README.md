@@ -4,7 +4,7 @@ Web-App zum Erstellen von Manga. Du stellst Charaktere mit Beispielbildern vor u
 
 Sie läuft komplett im Browser und wird über GitHub Pages veröffentlicht. Es gibt keinen eigenen Server.
 
-**Komplett kostenlos nutzbar:** Text-KI über einen kostenlosen Google-Gemini-Schlüssel (oder per Kopieren mit einem beliebigen KI-Chat), Bilder über AI Horde. Keine Kreditkarte, kein Guthaben.
+**Komplett kostenlos nutzbar:** Text-KI über einen kostenlosen Google-Gemini-Schlüssel (oder per Kopieren mit einem beliebigen KI-Chat), Bilder mit **ComfyUI auf dem eigenen PC** (eigene Grafikkarte) oder unterwegs über AI Horde. Keine Kreditkarte, kein Guthaben.
 
 ## Funktionen
 
@@ -20,9 +20,19 @@ Sie läuft komplett im Browser und wird über GitHub Pages veröffentlicht. Es g
 - **Bilder groß ansehen**: Tippen auf ein Bild (Figuren, Seiten, Cover, Kapitelbilder) öffnet es bildschirmfüllend. Erneut tippen zoomt hinein, wischen blättert, ✕ oder die Zurück-Taste schließt.
 - **Export**: einzelne Seiten als PNG oder der ganze Band als PDF (B5). **Sicherung**: das Projekt inklusive Bilder als JSON-Datei, auch zum Übertragen auf ein anderes Gerät.
 
-## Kostenlose Bilder mit AI Horde
+## Bilder mit ComfyUI auf dem eigenen PC (empfohlen)
 
-Neue Projekte zeichnen standardmäßig mit **AI Horde** (aihorde.net), einem kostenlosen Netzwerk aus Freiwilligen-Grafikkarten.
+Neue Projekte zeichnen standardmäßig mit **ComfyUI** auf dem PC, auf dem die App geöffnet ist: eigene Grafikkarte, keine Warteschlange, volle Größe (~1 Megapixel).
+
+- **Checkpoint** (Grundmodell) und **Modellfamilie** (Illustrious/NoobAI, Pony, SDXL, SD 1.5, Flux) unter „Einstellungen & Stil“ → „ComfyUI“. Die Familie bestimmt Qualitäts-Stichworte, Größe, Schritte, CFG und Sampler.
+- **LoRAs**: Stil-LoRAs gelten für jedes Bild; das LoRA einer Figur (mit Triggerwort und Stärke) wird unter „Charaktere“ eingetragen und nur benutzt, wenn die Figur im Bild ist (auch für ihre Versionen). LoRA und Checkpoint müssen zur selben Familie gehören.
+- **Stil-Vorbild als Bild**: Mit der Erweiterung ComfyUI_IPAdapter_plus geht das erste Stil-Vorbild direkt als Bild mit (IP-Adapter, Modus „style transfer“), mit einstellbarer Stärke. Ohne die Erweiterung wird nur die Textbeschreibung genutzt.
+- **Einrichtung**: In der App gibt es eine Anleitung und zwei Dateien für die Windows-Portable-Version: `ComfyUI_fuer_Manga_Studio.bat` startet ComfyUI mit `--enable-cors-header <Adresse der App>`, `Stil_Vorbild_einrichten.bat` lädt IP-Adapter-Erweiterung und Modelldateien (ca. 3,5 GB).
+- Der Browser erlaubt einer https-Seite nur `127.0.0.1`/`localhost` per http. Am Handy also AI Horde nutzen (oder ComfyUI per https erreichbar machen, z. B. mit Tailscale).
+
+## Kostenlose Bilder mit AI Horde (unterwegs)
+
+Ohne eigenen PC zeichnet **AI Horde** (aihorde.net), einem kostenlosen Netzwerk aus Freiwilligen-Grafikkarten.
 
 1. Auf [aihorde.net/register](https://aihorde.net/register) kostenlos einen Schlüssel holen (Google/Discord/GitHub oder nur Benutzername, keine Kreditkarte).
 2. In der App unter „Einstellungen & Stil“ → „AI Horde“ einfügen. Ohne Schlüssel ist der anonyme Zugang meist überlastet.
@@ -87,6 +97,7 @@ src/cast.js            Figuren und ihre Versionen (Namen, Referenzbilder)
 src/background.js      Hintergrund-Modus fürs Handy, Benachrichtigungen
 src/lightbox.js        Bildbetrachter (Bilder groß ansehen, zoomen, blättern)
 src/imageProviders.js  Bildgeneratoren (Platzhalter, AI Horde, OpenAI, Stable Diffusion)
+src/comfy.js           ComfyUI: Workflow (Checkpoint, LoRAs, IP-Adapter), Abruf, Startdateien
 src/generate.js        Generierungs-Pipeline
 src/compose.js         Seiten/Cover als SVG: Panels, Rahmen, Sprechblasen, Titel
 src/render.js          SVG → PNG im Browser, Bild-Hilfen

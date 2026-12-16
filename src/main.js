@@ -12,6 +12,7 @@ import { parsePlanAnswer, parseUniverseAnswer, normalizeUniverse, parseStyleAnsw
 import { castList, renameInPanels, VARIANT_PRESETS } from './cast.js';
 import { keepAlive, backgroundStatus, notify, registerServiceWorker } from './background.js';
 import { initLightbox } from './lightbox.js';
+import { comfyInfo, clearComfyInfo, comfyBase, comfyFamily, FAMILIES, COMFY_DEFAULT_URL, startBat, setupBat } from './comfy.js';
 
 const state = { project: null, view: 'settings' };
 const $ = (s) => document.querySelector(s);
@@ -250,12 +251,13 @@ function viewKeys() {
     ),
     el('div', { class: 'card' },
       el('h2', { style: 'margin-top:0' }, 'Bildgenerator'),
-      el('p', { class: 'hint' }, 'Text-KIs können Bilder verstehen, aber nicht zeichnen. Deshalb brauchst du für echte Panels einen Bildgenerator – kostenlos geht das mit AI Horde. Welcher genutzt wird, stellst du pro Projekt unter „Einstellungen & Stil“ ein.'),
+      el('p', { class: 'hint' }, 'Text-KIs können Bilder verstehen, aber nicht zeichnen. Deshalb brauchst du für echte Panels einen Bildgenerator – am besten ComfyUI auf deinem eigenen PC, unterwegs kostenlos AI Horde. Welcher genutzt wird, stellst du pro Projekt unter „Einstellungen & Stil“ ein.'),
       el('div', { class: 'grid2' },
         field('AI-Horde-Schlüssel (optional, kostenlos auf aihorde.net/register) – ohne Schlüssel anonym', input('hordeKey', { type: 'password', placeholder: 'leer = anonym', autocomplete: 'off' })),
         field('OpenAI-API-Schlüssel (platform.openai.com) – nutzt Charakterbilder als Referenz', input('openaiKey', { type: 'password', placeholder: 'sk-…', autocomplete: 'off' })),
         field('OpenAI-Bildmodell', input('openaiModel')),
         field('OpenAI-Qualität', el('select', { onchange: (e) => { s.openaiQuality = e.target.value; store.saveSettings(s); } }, options({ low: 'niedrig (günstig)', medium: 'mittel', high: 'hoch (teuer)' }, s.openaiQuality))),
+        field('ComfyUI – Adresse (auf diesem PC)', input('comfyUrl', { placeholder: COMFY_DEFAULT_URL })),
         field('Stable Diffusion lokal – Adresse (optional)', input('a1111Url', { placeholder: 'http://127.0.0.1:7860' })),
         field('Panels gleichzeitig zeichnen', input('concurrency', { type: 'number', min: 1, max: 6 })),
       ),
@@ -286,6 +288,7 @@ function viewSettings() {
       field('Leserichtung', select('readingDirection', { rtl: 'Rechts → links (japanisch)', ltr: 'Links → rechts (westlich)' })),
       field('Bildgenerator', select('imageProvider', providers)),
     ),
+    p.imageProvider === 'comfyui' ? comfyCard() : comfySwitchTip(),
     styleRefCard(),
     p.imageProvider === 'horde' ? hordeCard() : null,
     el('div', { class: 'card' },
@@ -327,6 +330,14 @@ function styleRefCard() {
       el('input', { type: 'checkbox', checked: ref.enabled !== false, onchange: (e) => guarded(null, () => setRef((r) => { r.enabled = e.target.checked; }, false)) }),
       el('span', {}, 'Stil-Vorbild beim Zeichnen verwenden – ersetzt dann die Auswahl bei „Zeichenstil“'),
     ),
+    p.imageProvider === 'comfyui' ? el('div', { class: 'card tip', style: 'margin-top:12px' },
+      el('label', { class: 'pick' },
+        el('input', { type: 'checkbox', checked: ref.useImage !== false, onchange: (e) => guarded(null, () => setRef((r) => { r.useImage = e.target.checked; })) }),
+        el('span', {}, el('strong', {}, 'Stil-Bild direkt nutzen (ComfyUI + IP-Adapter): '), 'Das erste Beispielbild geht als Bild mit, nicht nur als Beschreibung. Strich, Schattierung, Farben und Licht werden so viel genauer übernommen. Die Beschreibung oben hilft zusätzlich.'),
+      ),
+      ref.useImage !== false ? field(`Stärke des Stil-Bilds: ${(ref.weight ?? 0.8).toFixed(2)} (höher = näher am Vorbild; zu hoch übernimmt auch Farben und Motive)`,
+        el('input', { type: 'range', min: 0.2, max: 1.5, step: 0.05, value: ref.weight ?? 0.8, onchange: (e) => guarded(null, () => setRef((r) => { r.weight = Number(e.target.value); })) })) : null,
+    ) : null,
     modelHint(),
   );
 }
@@ -410,6 +421,124 @@ function hordeCard() {
       el('span', {}, el('strong', {}, 'Im Hintergrund weiterzeichnen: '), 'Du kannst die App am Handy minimieren oder den Bildschirm ausschalten. Sie bleibt in der Warteschlange und meldet sich, wenn alles fertig ist. Dafür spielt sie einen unhörbaren Ton ab, und in den Benachrichtigungen erscheint „Manga Studio“ mit dem Fortschritt.'),
     ),
     el('p', { class: 'hint small' }, 'Vorlagenbilder kann AI Horde nicht nutzen. Figuren werden nach ihrem Design-Datenblatt gezeichnet, also beschreib sie möglichst genau.'),
+  );
+}
+
+// --- ComfyUI: eigener PC ---------------------------------------------------------
+const comfyUi = { info: null, error: '', loading: false };
+function loadComfy({ fresh = false, rerender = true } = {}) {
+  if (comfyUi.loading) return;
+  comfyUi.loading = true;
+  if (fresh) clearComfyInfo();
+  comfyInfo({ fresh })
+    .then((info) => { comfyUi.info = info; comfyUi.error = ''; })
+    .catch((e) => { comfyUi.info = null; comfyUi.error = e.message; })
+    .finally(() => { comfyUi.loading = false; if (rerender) render(); });
+}
+const comfyNeeded = () => { if (!comfyUi.info && !comfyUi.error && !comfyUi.loading) setTimeout(() => loadComfy(), 0); };
+const shortName = (f) => String(f).replace(/\.(safetensors|ckpt|pt)$/i, '');
+
+function comfySwitchTip() {
+  const p = state.project;
+  if (p.imageProvider === 'comfyui') return null;
+  return el('div', { class: 'card tip' },
+    el('p', { style: 'margin:0 0 8px' }, 'Hast du ComfyUI auf dem PC? Dann zeichnet deine eigene Grafikkarte: in Sekunden, in voller Größe, mit deinen LoRAs und dem Stil-Vorbild als echtem Bild.'),
+    el('button', { class: 'primary', onclick: () => guarded(null, () => mutate((pp) => { pp.imageProvider = 'comfyui'; })) }, 'Auf ComfyUI umstellen'),
+  );
+}
+
+function comfySetupSteps() {
+  const dl = (name, text) => download(new Blob([text], { type: 'application/octet-stream' }), name);
+  return el('details', { style: 'margin-top:12px' },
+    el('summary', {}, el('strong', {}, '📋 Anleitung: ComfyUI einrichten')),
+    el('ol', { class: 'steps' },
+      el('li', {}, 'ComfyUI für Windows mit NVIDIA laden (', el('a', { href: 'https://github.com/comfyanonymous/ComfyUI/releases', target: '_blank', rel: 'noopener' }, 'github.com/comfyanonymous/ComfyUI/releases'), ', Datei „ComfyUI_windows_portable_nvidia….7z“) und entpacken. Hast du ComfyUI schon, nimm deins.'),
+      el('li', {}, 'Einen Checkpoint (Grundmodell) nach ', el('code', {}, 'ComfyUI\\models\\checkpoints'), ' legen, deine LoRAs nach ', el('code', {}, 'ComfyUI\\models\\loras'), '. Wichtig: LoRA und Checkpoint müssen zur selben Familie gehören (z. B. beide Illustrious, beide Pony oder beide SD 1.5). Welche Familie dein LoRA hat, steht meist auf der Download-Seite.'),
+      el('li', {}, 'Startdatei laden und in den Ordner ', el('code', {}, 'ComfyUI_windows_portable'), ' legen (neben run_nvidia_gpu.bat). Ab jetzt ComfyUI immer damit starten: ',
+        el('button', { class: 'small', onclick: () => dl('ComfyUI_fuer_Manga_Studio.bat', startBat()) }, '⬇ ComfyUI_fuer_Manga_Studio.bat')),
+      el('li', {}, `Eigenes Start-Skript oder ComfyUI-Desktop-App? Dann diese Startoption ergänzen: `, el('code', {}, `--enable-cors-header ${location.origin}`), '. In der Desktop-App: Einstellungen → Server-Config → „Enable CORS header“ auf ', el('code', {}, location.origin), '; die Adresse ist dort meist ', el('code', {}, 'http://127.0.0.1:8000'), '.'),
+      el('li', {}, 'Manga Studio auf dem PC in Chrome oder Edge öffnen. Fragt der Browser nach Zugriff auf Geräte im lokalen Netzwerk, „Zulassen“ wählen. Dann unten „Verbindung testen“.'),
+    ),
+    el('p', { class: 'hint small' }, el('strong', {}, 'Stil-Vorbild als Bild (IP-Adapter, empfohlen): '), 'Diese Datei lädt die Erweiterung und die Modelldateien (ca. 3,5 GB) in die richtigen Ordner. In den Ordner ComfyUI_windows_portable legen, doppelklicken, danach ComfyUI neu starten: ',
+      el('button', { class: 'small', onclick: () => dl('Stil_Vorbild_einrichten.bat', setupBat()) }, '⬇ Stil_Vorbild_einrichten.bat')),
+    el('p', { class: 'hint small' }, 'Am Handy erreicht die App ComfyUI nicht (der Browser blockiert das). Dort AI Horde als Bildgenerator wählen, oder die App auf dem PC nutzen.'),
+  );
+}
+
+function comfyCard() {
+  const p = state.project;
+  comfyNeeded();
+  const info = comfyUi.info;
+  const set = (key, num) => (e) => guarded(null, () => mutate((pp) => { pp[key] = num ? Number(e.target.value) || 0 : e.target.value; }));
+  const status = comfyUi.loading ? el('p', { class: 'hint' }, `Verbinde mit ${comfyBase()}…`)
+    : comfyUi.error ? el('p', { class: 'warn' }, '⚠️ ', comfyUi.error)
+    : info ? el('p', { class: 'hint' }, `✓ Verbunden mit ${comfyBase()} · ${info.checkpoints.length} Checkpoint(s), ${info.loras.length} LoRA(s) · Stil-Bild (IP-Adapter): ${info.ipadapter ? (info.ipadapterFiles.length && info.clipVision.length ? '✓' : 'Erweiterung da, Modelldateien fehlen') : 'nicht installiert'}`)
+    : null;
+  const ckpt = p.comfyCheckpoint || info?.checkpoints[0] || '';
+  const famAuto = comfyFamily(ckpt);
+  const fam = FAMILIES[comfyFamily(ckpt, p.comfyFamily)] || FAMILIES.sdxl;
+  const loras = p.comfyLoras || [];
+  const setLora = (i, key, num) => (e) => guarded(null, () => mutate((pp) => { const l = [...(pp.comfyLoras || [])]; l[i] = { ...l[i], [key]: num ? Number(e.target.value) : e.target.value.trim() }; pp.comfyLoras = l; }, { rerender: key === 'name' }));
+  const addSel = el('select', {}, el('option', { value: '' }, '– LoRA wählen –'), (info?.loras || []).filter((n) => !loras.some((l) => l.name === n)).map((n) => el('option', { value: n }, shortName(n))));
+  return el('div', { class: 'card' },
+    el('h2', { style: 'margin-top:0' }, '🖥️ ComfyUI auf deinem PC'),
+    el('p', { class: 'hint' }, 'Deine Grafikkarte zeichnet: kostenlos, ohne Warteschlange, in voller Größe. Funktioniert, wenn du die App auf dem PC öffnest, auf dem ComfyUI läuft.'),
+    el('div', { class: 'row' },
+      el('div', { style: 'flex:1' }, field('Adresse', el('input', { value: store.loadSettings().comfyUrl || COMFY_DEFAULT_URL, onchange: (e) => { const t = store.loadSettings(); t.comfyUrl = e.target.value.trim() || COMFY_DEFAULT_URL; store.saveSettings(t); loadComfy({ fresh: true }); } }))),
+      el('button', { class: 'secondary', style: 'align-self:flex-end', onclick: () => loadComfy({ fresh: true }) }, '🔄 Verbindung testen'),
+    ),
+    status,
+    info ? el('div', { class: 'grid2', style: 'margin-top:10px' },
+      field('Checkpoint (Grundmodell)', el('select', { onchange: set('comfyCheckpoint') },
+        info.checkpoints.map((c) => el('option', { value: c, selected: c === ckpt }, shortName(c))),
+        p.comfyCheckpoint && !info.checkpoints.includes(p.comfyCheckpoint) ? el('option', { value: p.comfyCheckpoint, selected: true }, `${shortName(p.comfyCheckpoint)} (fehlt)`) : null)),
+      field('Modellfamilie (für Qualitäts-Stichworte)', el('select', { onchange: set('comfyFamily') },
+        el('option', { value: 'auto' }, `Automatisch: ${FAMILIES[famAuto]?.label || famAuto}`),
+        Object.entries(FAMILIES).map(([k, f]) => el('option', { value: k, selected: p.comfyFamily === k }, f.label)))),
+      field('Bildgröße', el('select', { onchange: set('comfySize', true) },
+        el('option', { value: 0 }, `Passend zum Modell (${fam.size} px)`),
+        [640, 768, 1024, 1152, 1280].map((n) => el('option', { value: n, selected: p.comfySize === n }, `${n} px (~${(n * n / 1e6).toFixed(1)} MP)`)))),
+      el('div', { class: 'grid2' },
+        field(`Schritte (Standard ${fam.steps})`, el('input', { type: 'number', min: 4, max: 80, value: p.comfySteps || '', placeholder: String(fam.steps), onchange: set('comfySteps', true) })),
+        field(`CFG (Standard ${fam.cfg})`, el('input', { type: 'number', min: 1, max: 15, step: 0.5, value: p.comfyCfg || '', placeholder: String(fam.cfg), onchange: set('comfyCfg', true) })),
+      ),
+    ) : null,
+    info ? el('div', { style: 'margin-top:14px' },
+      el('h3', { class: 'sub' }, 'Stil-LoRAs (gelten für jedes Bild)'),
+      el('p', { class: 'hint small' }, 'Z. B. ein LoRA für einen bestimmten Zeichenstil. LoRAs für einzelne Figuren trägst du unter „Charaktere“ bei der Figur ein; die werden nur benutzt, wenn die Figur im Bild vorkommt.'),
+      loras.map((l, i) => el('div', { class: 'row', style: 'margin-bottom:6px' },
+        el('strong', { style: 'flex:1' }, shortName(l.name), info.loras.includes(l.name) ? '' : ' (fehlt in ComfyUI)'),
+        el('input', { style: 'width:150px', placeholder: 'Triggerwort', value: l.trigger || '', onchange: setLora(i, 'trigger') }),
+        el('input', { style: 'width:80px', type: 'number', min: -2, max: 2, step: 0.05, title: 'Stärke', value: l.strength ?? 0.8, onchange: setLora(i, 'strength', true) }),
+        el('button', { class: 'small danger', onclick: () => guarded(null, () => mutate((pp) => { pp.comfyLoras = (pp.comfyLoras || []).filter((_, j) => j !== i); })) }, '✕'),
+      )),
+      el('div', { class: 'row' }, el('div', { style: 'flex:1' }, addSel),
+        el('button', { class: 'secondary', onclick: () => guarded(null, async () => { if (!addSel.value) throw new Error('Bitte erst ein LoRA wählen.'); await mutate((pp) => { pp.comfyLoras = [...(pp.comfyLoras || []), { name: addSel.value, strength: 0.8, trigger: '' }]; }); }) }, '+ Stil-LoRA')),
+    ) : null,
+    comfySetupSteps(),
+  );
+}
+
+function characterLora(c) {
+  comfyNeeded();
+  const info = comfyUi.info;
+  const l = c.lora || {};
+  const save = (key, num) => (e) => guarded(null, () => mutate((pp) => { const cc = findChar(pp, c.id); cc.lora = { strength: 0.9, trigger: '', ...(cc.lora || {}), [key]: num ? Number(e.target.value) : e.target.value.trim() }; }, { rerender: key === 'name' }));
+  const names = info?.loras || [];
+  return el('div', { class: 'card tip', style: 'margin-top:10px' },
+    el('strong', {}, 'LoRA dieser Figur (ComfyUI)'),
+    el('p', { class: 'hint small', style: 'margin:4px 0 8px' }, 'Hast du ein LoRA für diese Figur trainiert, wähle es hier. Es wird immer benutzt, wenn die Figur im Bild ist, auch für ihre Versionen. Das Triggerwort steht meist dort, wo du das LoRA erstellt oder geladen hast.'),
+    el('div', { class: 'grid2' },
+      field('LoRA', info ? el('select', { onchange: save('name') },
+        el('option', { value: '' }, '– keins –'),
+        names.map((n) => el('option', { value: n, selected: n === l.name }, shortName(n))),
+        l.name && !names.includes(l.name) ? el('option', { value: l.name, selected: true }, `${shortName(l.name)} (fehlt)`) : null)
+        : el('input', { value: l.name || '', placeholder: comfyUi.error ? 'ComfyUI nicht verbunden – Dateiname eintragen' : 'lädt…', onchange: save('name') })),
+      el('div', { class: 'grid2' },
+        field('Triggerwort', el('input', { value: l.trigger || '', placeholder: 'z. B. draco_oc', onchange: save('trigger') })),
+        field('Stärke', el('input', { type: 'number', min: -2, max: 2, step: 0.05, value: l.strength ?? 0.9, onchange: save('strength', true) })),
+      ),
+    ),
   );
 }
 
@@ -504,7 +633,9 @@ function styleHint(p) {
   const names = uploaded.length ? uploaded : p.characters.filter((c) => c.images.length).map((c) => c.name);
   const text = p.imageProvider === 'openai'
     ? `🎨 Neue KI-Bilder übernehmen den Zeichenstil von: ${names.slice(0, 3).join(', ')}. (Abschalten unter „Einstellungen & Stil“.)`
-    : '🎨 Mit dem OpenAI-Bildgenerator übernehmen neue KI-Bilder den Zeichenstil der Beispielbilder der anderen Charaktere.';
+    : p.imageProvider === 'comfyui'
+      ? '🎨 Mit ComfyUI sorgen das Stil-Vorbild (unter „Einstellungen & Stil“) und LoRAs für einen einheitlichen Stil. Hat eine Figur ein eigenes LoRA, trag es unten bei ihr ein.'
+      : '🎨 Mit dem OpenAI-Bildgenerator übernehmen neue KI-Bilder den Zeichenstil der Beispielbilder der anderen Charaktere.';
   return el('p', { class: 'hint small' }, text);
 }
 
@@ -640,6 +771,7 @@ function characterCard(c) {
     el('textarea', { value: c.description, onchange: save('description') }),
     el('label', { style: 'margin-top:10px' }, 'Visuelles Design-Datenblatt (für die Bild-KI, Englisch)'),
     el('textarea', { value: c.appearance, onchange: save('appearance'), placeholder: 'Von der KI aus den Beispielbildern erzeugen lassen – oder selbst schreiben. Daraus kann die App auch ein Bild zeichnen.' }),
+    state.project.imageProvider === 'comfyui' ? characterLora(c) : null,
     el('div', { class: 'row', style: 'margin-top:10px' },
       c.images.length ? el('button', { class: 'secondary', onclick: (e) => analyze(c.id, e.target) }, '✨ Aus Bildern analysieren') : null,
       el('button', { onclick: (e) => drawCharacter(e.target, c.id) }, '🎨 Bild aus Beschreibung'),

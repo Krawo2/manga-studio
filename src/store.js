@@ -68,7 +68,7 @@ export function blankProject(title = 'Mein Manga') {
     style: 'shonen',
     colorMode: 'bw',
     readingDirection: 'rtl',
-    imageProvider: 'horde',
+    imageProvider: 'comfyui',
     hordeModel: '',
     worldNotes: '',
     characters: [],
@@ -142,8 +142,8 @@ const SETTINGS_KEY = 'manga-studio-settings';
 })();
 
 export function loadSettings() {
-  try { return { openaiKey: '', openaiModel: 'gpt-image-1', openaiQuality: 'medium', a1111Url: '', hordeKey: '', geminiKey: '', geminiModel: '', concurrency: 2, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; }
-  catch { return { openaiKey: '', openaiModel: 'gpt-image-1', openaiQuality: 'medium', a1111Url: '', hordeKey: '', geminiKey: '', geminiModel: '', concurrency: 2 }; }
+  try { return { openaiKey: '', openaiModel: 'gpt-image-1', openaiQuality: 'medium', a1111Url: '', comfyUrl: 'http://127.0.0.1:8188', hordeKey: '', geminiKey: '', geminiModel: '', concurrency: 2, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; }
+  catch { return { openaiKey: '', openaiModel: 'gpt-image-1', openaiQuality: 'medium', a1111Url: '', comfyUrl: 'http://127.0.0.1:8188', hordeKey: '', geminiKey: '', geminiModel: '', concurrency: 2 }; }
 }
 export function saveSettings(s) {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));

@@ -167,3 +167,7 @@ body.lb-open { overflow: hidden; }
   .lb-prev { left: calc(50% - 64px); }
   .lb-next { right: calc(50% - 64px); }
 }
+/* ComfyUI-Karte */
+p.warn { color: #b3261e; font-weight: 600; }
+details > summary { cursor: pointer; padding: 6px 0; }
+code { background: rgba(127,127,127,.15); padding: 1px 5px; border-radius: 4px; font-size: .92em; word-break: break-all; }

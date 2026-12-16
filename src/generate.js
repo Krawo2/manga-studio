@@ -67,6 +67,38 @@ function targetSize(w, h) {
   return { width: Math.round(w * s), height: Math.round(h * s) };
 }
 
+// ComfyUI: Checkpoint, LoRAs (Stil + Figuren im Bild mit Triggerwort) und Stil-Vorbild als Bild.
+export function comfyLoras(project, entries) {
+  const loras = (project.comfyLoras || []).filter((l) => l?.name).map((l) => ({ name: l.name, strength: l.strength ?? 0.8 }));
+  const triggers = (project.comfyLoras || []).filter((l) => l?.name).map((l) => l.trigger?.trim()).filter(Boolean);
+  const seen = new Set(loras.map((l) => l.name));
+  for (const e of entries) {
+    const l = e.character.lora;
+    if (!l?.name) continue;
+    if (l.trigger?.trim() && !triggers.includes(l.trigger.trim())) triggers.push(l.trigger.trim());
+    if (seen.has(l.name)) continue;
+    seen.add(l.name);
+    loras.push({ name: l.name, strength: l.strength ?? 0.9 });
+  }
+  return { loras, triggers };
+}
+
+async function comfyOptions(project, entries) {
+  if (project.imageProvider !== 'comfyui') return undefined;
+  const [styleImage] = await blobs(styleRefIds(project).slice(0, 1));
+  return {
+    ckpt: project.comfyCheckpoint || '',
+    family: project.comfyFamily || 'auto',
+    size: project.comfySize || 0,
+    steps: project.comfySteps || 0,
+    cfg: project.comfyCfg || 0,
+    ...comfyLoras(project, entries),
+    styleImage,
+    styleWeight: project.styleRef?.weight ?? 0.8,
+    useStyleImage: project.styleRef?.useImage !== false,
+  };
+}
+
 async function renderImage(project, { prompt, characters, width, height, seedText, onStatus, target }) {
   const provider = getProvider(project.imageProvider);
   const openai = project.imageProvider === 'openai';
@@ -81,6 +113,7 @@ async function renderImage(project, { prompt, characters, width, height, seedTex
     references,
     styleReferences,
     model: project.hordeModel || '',
+    comfy: await comfyOptions(project, resolveCast(project, characters)),
     onStatus,
     target,
     color: project.colorMode === 'color' || project.colorMode === 'watercolor',
@@ -221,6 +254,7 @@ export async function generateCharacterImage(projectId, characterId, variantId =
     references: refs,
     styleReferences: styleRefs,
     model: project.hordeModel || '',
+    comfy: await comfyOptions(project, [entry]),
     onStatus: (message) => progress({ message }),
     target: { kind: 'character', projectId, characterId, variantId },
     color: project.colorMode === 'color' || project.colorMode === 'watercolor',
