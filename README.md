@@ -16,6 +16,7 @@ Sie läuft komplett im Browser und wird über GitHub Pages veröffentlicht. Es g
 - **Story von Hand**: Die KI teilt sie in Seiten (1–6 Panels), Kameraeinstellungen und Dialoge auf. Alles bleibt editierbar, auch Layouts (13 Vorlagen), Sprechblasenarten und die Reihenfolge. Jedes Panel kann einzeln neu gezeichnet werden.
 - **Zeichenstile**: Shōnen, Shōjo, Seinen, Gekiga, Chibi, Retro, Bleistift, Webtoon. **Kolorierung**: Schwarz-Weiß mit Rasterfolie, Graustufen, Farbe, Aquarell. **Leserichtung**: japanisch oder westlich.
 - **Cover**: Frontcover, Farbseite/Coverpage, Rückseite mit Klappentext und ein Titelbild pro Kapitel.
+- **Stil-Vorbild**: Unter „Einstellungen & Stil“ ein Beispielbild hochladen, nur für den Zeichenstil. Die KI beschreibt daraus Strich, Schattierung, Raster, Proportionen und Farben (ohne Figuren oder Motiv); die Beschreibung geht bei jedem Bild vorne mit. Funktioniert mit jedem Bildgenerator, auch kostenlos mit AI Horde.
 - **Bilder groß ansehen**: Tippen auf ein Bild (Figuren, Seiten, Cover, Kapitelbilder) öffnet es bildschirmfüllend. Erneut tippen zoomt hinein, wischen blättert, ✕ oder die Zurück-Taste schließt.
 - **Export**: einzelne Seiten als PNG oder der ganze Band als PDF (B5). **Sicherung**: das Projekt inklusive Bilder als JSON-Datei, auch zum Übertragen auf ein anderes Gerät.
 

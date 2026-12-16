@@ -373,3 +373,30 @@ ${universeTask(project)}
 OUTPUT FORMAT: answer directly in the chat (no artifact, no file, no explanation) with exactly ONE \`\`\`json code block:
 {"universe":"...","confidence":"high","summary":"...","notes":"...","characters":[{"name":"...","description":"...","appearance":"..."}]}`;
 }
+
+// --- Stil-Vorbild: nur den Zeichenstil eines Beispielbilds beschreiben ---------------
+const STYLE_SYSTEM = 'You are an art director who describes drawing styles precisely for image generators.';
+
+function styleTask() {
+  return `The attached image(s) are ART STYLE references for a manga. Describe ONLY the drawing style so an image generator can reproduce it in completely different scenes:
+line work and inking (thickness, texture), shading and screentones/hatching, coloring and palette (or black-and-white treatment), anatomy and proportions, face and eye style, level of detail, background treatment, overall mood.
+Do NOT mention any characters, people, creatures, objects, clothing, poses, places or composition from the image. Do not name artists or franchises.
+Output one line of comma-separated English style keywords and short phrases, max 45 words, no heading, no quotes.`;
+}
+
+export async function describeStyle(project, images) {
+  const content = [];
+  for (const blob of images) {
+    content.push({ type: 'image', source: { type: 'base64', media_type: blob.type || 'image/jpeg', data: await blobToBase64(blob) } });
+  }
+  content.push({ type: 'text', text: styleTask() });
+  return ask({ system: STYLE_SYSTEM, content, maxTokens: 2000 });
+}
+
+export function manualStylePrompt() {
+  return `${STYLE_SYSTEM}
+
+${styleTask()}
+
+Answer with only that one line.`;
+}

@@ -17,13 +17,20 @@ function negativePrompt(project) {
   return project.colorMode === 'bw' || project.colorMode === 'grayscale' ? `${base}, color, colorful` : base;
 }
 
+// Stil-Vorbild (Beispielbild nur für den Zeichenstil): Beschreibung geht bei jedem Bild mit.
+const styleRefOn = (project) => project.styleRef && project.styleRef.enabled !== false;
+export function styleLine(project) {
+  const d = styleRefOn(project) ? project.styleRef.description?.trim() : '';
+  return d ? `Art style: ${d}. ` : '';
+}
+
 export function buildPrompt(project, description, characterNames, shot) {
   const cast = resolveCast(project, characterNames);
   const charText = cast.length
     ? ' Character designs (keep consistent): ' + cast.map((e) => `${e.key}: ${e.appearance}`).join(' | ')
     : '';
   const world = project.universe?.name ? ` Setting: the world of ${project.universe.name}${project.universe.notes ? ` (${project.universe.notes})` : ''}.` : '';
-  return `${STYLES[project.style].prompt}, ${COLOR_MODES[project.colorMode].prompt}. ${shot ? `Camera: ${shot} shot. ` : ''}${description}.${charText}${world} ${NO_TEXT}.`;
+  return `${styleLine(project)}${STYLES[project.style].prompt}, ${COLOR_MODES[project.colorMode].prompt}. ${shot ? `Camera: ${shot} shot. ` : ''}${description}.${charText}${world} ${NO_TEXT}.`;
 }
 
 async function referenceImages(project, characterNames) {
@@ -36,6 +43,8 @@ async function referenceImages(project, characterNames) {
   }
   return refs.slice(0, 8);
 }
+
+const styleRefIds = (project) => (styleRefOn(project) ? (project.styleRef.images || []).slice(0, 2) : []);
 
 async function blobs(ids) {
   const out = [];
@@ -56,7 +65,7 @@ async function renderImage(project, { prompt, characters, width, height, seedTex
   const openai = project.imageProvider === 'openai';
   const references = openai ? await referenceImages(project, characters) : [];
   const inPanel = resolveCast(project, characters).map((e) => e.character.id);
-  const styleReferences = openai ? (await blobs(styleExampleIds(project, inPanel))).slice(0, Math.max(0, 8 - references.length)) : [];
+  const styleReferences = openai ? (await blobs([...styleRefIds(project), ...styleExampleIds(project, inPanel)])).slice(0, Math.max(0, 8 - references.length)) : [];
   const blob = await provider.generate({
     prompt,
     negative: negativePrompt(project),
@@ -189,13 +198,13 @@ export async function generateCharacterImage(projectId, characterId, variantId =
   const [entry] = resolveCast(project, [v ? `${c.name} (${v.label})` : c.name]);
   if (!entry?.appearance?.trim()) throw new Error('Bitte zuerst eine Beschreibung (Design-Datenblatt) eintragen oder erzeugen lassen.');
   progress({ message: 'Charakterbild wird gezeichnet…' });
-  const prompt = `${STYLES[project.style].prompt}, ${COLOR_MODES[project.colorMode].prompt}. Character reference sheet of ${entry.key}: ${entry.appearance}. Full body, standing, front view, neutral expression, plain light background, single character only.${project.universe?.name ? ` Character from the world of ${project.universe.name}.` : ''} ${NO_TEXT}.`;
+  const prompt = `${styleLine(project)}${STYLES[project.style].prompt}, ${COLOR_MODES[project.colorMode].prompt}. Character reference sheet of ${entry.key}: ${entry.appearance}. Full body, standing, front view, neutral expression, plain light background, single character only.${project.universe?.name ? ` Character from the world of ${project.universe.name}.` : ''} ${NO_TEXT}.`;
   // Versionen bekommen die Bilder des Grundcharakters als Referenz → gleiches Gesicht/Farben
   const provider = getProvider(project.imageProvider);
   // Stil-Vorbilder: Beispielbilder der anderen Charaktere → gleicher Zeichenstil im ganzen Band
   const openai = project.imageProvider === 'openai';
   const refs = openai && v ? await blobs(c.images.slice(0, 2)) : [];
-  const styleRefs = openai ? await blobs(styleExampleIds(project, [c.id])) : [];
+  const styleRefs = openai ? (await blobs([...styleRefIds(project), ...styleExampleIds(project, [c.id])])).slice(0, 8 - refs.length) : [];
   if (styleRefs.length) progress({ message: `Charakterbild wird gezeichnet (Stil nach ${styleRefs.length} anderen Figur(en))…` });
   const blob = await provider.generate({
     prompt,

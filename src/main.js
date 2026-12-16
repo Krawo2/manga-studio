@@ -286,6 +286,7 @@ function viewSettings() {
       field('Leserichtung', select('readingDirection', { rtl: 'Rechts → links (japanisch)', ltr: 'Links → rechts (westlich)' })),
       field('Bildgenerator', select('imageProvider', providers)),
     ),
+    styleRefCard(),
     p.imageProvider === 'horde' ? hordeCard() : null,
     el('div', { class: 'card' },
       el('label', { class: 'pick' },
@@ -304,6 +305,48 @@ function viewSettings() {
       }) }, 'Projekt löschen'),
     ),
   ];
+}
+
+// --- Stil-Vorbild: Beispielbild nur für den Zeichenstil -------------------------
+function styleRefCard() {
+  const p = state.project;
+  const ref = { images: [], description: '', enabled: true, ...(p.styleRef || {}) };
+  const setRef = (fn, rerender = true) => mutate((pp) => { pp.styleRef = { images: [], description: '', enabled: true, ...(pp.styleRef || {}) }; fn(pp.styleRef); }, { rerender });
+  return el('div', { class: 'card' },
+    el('h2', { style: 'margin-top:0' }, '🖼️ Stil-Vorbild'),
+    el('p', { class: 'hint' }, 'Lade ein Beispielbild hoch, dessen Zeichenstil du magst, z. B. eine Mangaseite oder ein Fanart. Die KI beschreibt daraus nur den Stil: Strich, Schattierung, Raster, Proportionen, Augen, Farben. Figuren und Motiv des Bildes werden nicht übernommen. Die Stilbeschreibung geht dann bei jedem Bild mit, das die App zeichnet.'),
+    thumbs(ref.images,
+      (img) => setRef((r) => { r.images = r.images.filter((x) => x !== img); }),
+      (names) => setRef((r) => { r.images = [...r.images, ...names].slice(-3); })),
+    el('div', { class: 'row', style: 'margin:8px 0' },
+      ref.images.length ? el('button', { class: 'secondary', onclick: (e) => describeStyleRef(e.target) }, '✨ Stil beschreiben lassen') : el('span', { class: 'hint small' }, 'Erst ein Bild hinzufügen (+ Bild).'),
+    ),
+    field('Stilbeschreibung (Englisch, für die Bild-KI) – kannst du auch selbst schreiben oder anpassen', el('textarea', { value: ref.description, placeholder: 'z. B. thick brush ink lines, heavy black shadows, coarse dot screentones, angular faces, small sharp eyes, gritty detailed backgrounds', onchange: (e) => guarded(null, () => setRef((r) => { r.description = e.target.value.trim(); }, false)) })),
+    el('label', { class: 'pick', style: 'margin-top:10px' },
+      el('input', { type: 'checkbox', checked: ref.enabled !== false, onchange: (e) => guarded(null, () => setRef((r) => { r.enabled = e.target.checked; }, false)) }),
+      el('span', {}, 'Stil-Vorbild beim Zeichnen verwenden'),
+    ),
+  );
+}
+
+async function describeStyleRef(btn) {
+  await guarded(btn, async () => {
+    const ref = state.project.styleRef;
+    if (!ref?.images?.length) throw new Error('Bitte zuerst ein Beispielbild hinzufügen.');
+    const description = await askAI({
+      title: 'Zeichenstil beschreiben',
+      intro: 'Die KI beschreibt nur den Zeichenstil des Bildes, nicht die Figuren oder das Motiv.',
+      busy: 'Die KI schaut sich den Zeichenstil an…',
+      api: async () => cleanAnswer(await ai.describeStyle(state.project, (await Promise.all(ref.images.map(store.getImage))).filter(Boolean))),
+      manualPrompt: () => ai.manualStylePrompt(state.project),
+      attachHint: 'Hänge im Chat das Stil-Vorbild an (📎 bzw. +).',
+      validate: cleanAnswer,
+      answerLabel: 'Übernehmen',
+    });
+    if (!description) return;
+    await mutate((pp) => { pp.styleRef = { ...pp.styleRef, description, enabled: true }; });
+    toast('Stil übernommen – er geht jetzt bei jedem Bild mit', 'done');
+  });
 }
 
 // --- AI Horde: Modellwahl -----------------------------------------------------
@@ -458,6 +501,7 @@ function viewCharacters() {
     el('h1', {}, 'Charaktere'),
     el('p', { class: 'hint' }, 'Lade pro Figur ein oder mehrere Beispielbilder hoch (Skizze, Referenzfoto, Fanart …). Die KI erstellt daraus ein Design-Datenblatt, das bei jedem Panel mitgegeben wird. Beim OpenAI-Bildgenerator werden die Bilder zusätzlich direkt als Referenz genutzt.'),
     styleHint(p),
+    p.styleRef?.description && p.styleRef.enabled !== false ? el('p', { class: 'hint small' }, '🖼️ Stil-Vorbild aktiv: Neue Bilder werden im Stil deines Beispielbilds gezeichnet (änderbar unter „Einstellungen & Stil“).') : null,
     el('div', { class: 'card' },
       el('h2', { style: 'margin-top:0' }, 'Neuer Charakter'),
       el('div', { class: 'grid2' }, field('Name', nameIn), field('Beispielbilder', fileIn)),

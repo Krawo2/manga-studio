@@ -120,6 +120,7 @@ export function allImages(p) {
     for (const pg of ch.pages) for (const pn of pg.panels) if (pn.image) names.push(pn.image);
   }
   for (const c of Object.values(p.covers)) if (c.image) names.push(c.image);
+  names.push(...(p.styleRef?.images || []));
   return names;
 }
 
@@ -188,6 +189,7 @@ export async function importBackup(file) {
   }
   for (const c of Object.values(p.covers)) c.image = map(c.image);
   p.aiImages = (p.aiImages || []).map(map).filter(Boolean);
+  if (p.styleRef) p.styleRef.images = (p.styleRef.images || []).map(map).filter(Boolean);
   const existing = await listProjects();
   if (existing.some((e) => e.id === p.id)) p.id = newId();
   return saveProject(p);
