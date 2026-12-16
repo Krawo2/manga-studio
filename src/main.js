@@ -310,7 +310,7 @@ function hordeCard() {
     p.hordeModel ? el('option', { value: p.hordeModel, selected: true }, p.hordeModel) : null);
   const info = el('p', { class: 'hint small' }, 'Lade die Liste, um die Modelle zu sehen, die gerade laufen.');
   const fill = (models) => {
-    const opt = (m) => el('option', { value: m.name, selected: m.name === p.hordeModel }, `${m.name} – ${m.workers} Server${m.eta ? `, ~${m.eta} s` : ''}`);
+    const opt = (m) => el('option', { value: m.name, selected: m.name === p.hordeModel }, `${m.name} – ${m.workers} Server${m.eta ? `, ~${m.eta < 90 ? `${m.eta} s` : `${Math.round(m.eta / 60)} Min.`}` : ''}`);
     const anime = models.filter((m) => m.anime), rest = models.filter((m) => !m.anime);
     sel.replaceChildren(
       el('option', { value: '' }, 'Automatisch – irgendein freies Modell (am schnellsten)'),
@@ -324,7 +324,7 @@ function hordeCard() {
   if (hordeModelCache) fill(hordeModelCache); else setTimeout(() => load(null), 0);
   return el('div', { class: 'card' },
     el('h2', { style: 'margin-top:0' }, 'AI Horde – Modell'),
-    el('p', { class: 'hint' }, 'AI Horde ist kostenlos: Freiwillige stellen ihre Grafikkarten zur Verfügung. Du stehst in einer Warteschlange, ein Bild dauert je nach Andrang ein paar Sekunden bis wenige Minuten. Für Manga eignen sich die Modelle unter „Anime & Manga“. Probier ruhig ein paar aus.'),
+    el('p', { class: 'hint' }, 'AI Horde ist kostenlos: Freiwillige stellen ihre Grafikkarten zur Verfügung. Du stehst in einer Warteschlange, ein Bild dauert je nach Andrang ein paar Sekunden bis wenige Minuten. Für Manga eignen sich die Modelle unter „Anime & Manga“. Am schnellsten geht „Automatisch“ oder ein Modell mit vielen Servern. Ohne Kudos (Punkte) zeichnet AI Horde kostenlos bis etwa 576×576 Pixel; die App hält sich automatisch daran.'),
     el('div', { class: 'row' }, el('div', { style: 'flex:1' }, sel), el('button', { class: 'secondary', onclick: (e) => load(e.target) }, '🔄 Liste neu laden')),
     info,
     hordeKeyField(),

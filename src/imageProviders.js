@@ -116,6 +116,7 @@ const openai = {
 export const HORDE_API = 'https://aihorde.net/api/v2';
 const HORDE_ANON = '0000000000';
 const hordeHeaders = () => ({ apikey: loadSettings().hordeKey || HORDE_ANON, 'Client-Agent': 'manga-web-app:1.0:anonymous' });
+const waitText = (sec) => (sec < 90 ? `${sec} s` : `${Math.round(sec / 60)} Min.`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Modelle mit eindeutig erotischem Schwerpunkt blenden wir in der Auswahl ganz aus.
@@ -125,11 +126,32 @@ const isXL = (name) => /xl|pony|illustrious|noob|flux|sd3/i.test(name);
 const isFast = (name) => /turbo|lightning|hyper|schnell/i.test(name);
 
 // Größe passend zum Modell: SDXL ~1 Megapixel, ältere Modelle ~0,6 MP, immer Vielfache von 64.
-export function hordeSize(width, height, model) {
-  const target = isXL(model || '') ? 1024 * 1024 : (model ? 640 * 640 : 704 * 704);
+// Ohne Kudos (Punkte) zeichnet AI Horde bei Andrang nur bis 576×576 Pixel Fläche kostenlos.
+export const HORDE_FREE_AREA = 576 * 576;
+export function hordeSize(width, height, model, { free = true } = {}) {
+  const target = free ? HORDE_FREE_AREA : (isXL(model || '') ? 1024 * 1024 : 640 * 640);
   const scale = Math.sqrt(target / (width * height));
   const round = (v) => Math.max(320, Math.floor((v * scale) / 64) * 64);
-  return { width: round(width), height: round(height) };
+  let size = { width: round(width), height: round(height) };
+  // nie über die Zielfläche (wegen der Untergrenze bei sehr schmalen Panels)
+  while (size.width * size.height > target) size = size.width >= size.height ? { ...size, width: size.width - 64 } : { ...size, height: size.height - 64 };
+  return size;
+}
+
+// Kudos des eigenen Kontos (5 Minuten zwischengespeichert). Ohne Schlüssel: 0.
+let kudosCache = { key: null, at: 0, kudos: 0 };
+async function hordeKudos() {
+  const key = loadSettings().hordeKey;
+  if (!key) return 0;
+  if (kudosCache.key === key && Date.now() - kudosCache.at < 5 * 60e3) return kudosCache.kudos;
+  try {
+    const res = await fetch(`${HORDE_API}/find_user`, { headers: hordeHeaders() });
+    const json = await res.json();
+    kudosCache = { key, at: Date.now(), kudos: res.ok ? Number(json.kudos) || 0 : 0 };
+  } catch {
+    kudosCache = { key, at: Date.now(), kudos: 0 };
+  }
+  return kudosCache.kudos;
 }
 
 export async function hordeModels() {
@@ -147,8 +169,10 @@ async function hordeJson(res, what) {
     if (/anonymous/i.test(json.message || '') && !loadSettings().hordeKey) {
       throw new Error('AI Horde ist für anonyme Nutzer gerade voll. Hol dir einen kostenlosen Schlüssel auf aihorde.net/register und trag ihn unter „Einstellungen & Stil“ → „AI Horde“ ein. Dann geht es sofort und schneller.');
     }
-    const hint = { KudosUpfront: ' (Bild zu groß für anonyme Nutzung – nimm ein anderes Modell)', TooManyPrompts: ' (zu viele Aufträge gleichzeitig – stell „Panels gleichzeitig“ niedriger)', InvalidAPIKey: ' (Horde-Schlüssel prüfen)' }[json.rc] || '';
-    throw new Error(`AI Horde ${what}: ${json.message || `HTTP ${res.status}`}${hint}`);
+    const hint = { KudosUpfront: ' (Bild zu groß für die kostenlose Nutzung)', TooManyPrompts: ' (zu viele Aufträge gleichzeitig – stell „Panels gleichzeitig“ niedriger)', InvalidAPIKey: ' (Horde-Schlüssel prüfen)' }[json.rc] || '';
+    const err = new Error(`AI Horde ${what}: ${json.message || `HTTP ${res.status}`}${hint}`);
+    err.rc = json.rc;
+    throw err;
   }
   return json;
 }
@@ -157,11 +181,12 @@ const horde = {
   label: 'AI Horde (kostenlos, Freiwilligen-Netzwerk)',
   available: () => true,
   async generate({ prompt, negative, width, height, model, onStatus = () => {} }) {
-    const size = hordeSize(width, height, model);
+    // Große Bilder nur, wenn das Konto genug Kudos hat – sonst kostenlose Größe.
+    let free = (await hordeKudos()) < 50;
     const fast = isFast(model || '');
-    const body = {
+    const body = (isFree) => ({
       prompt: negative ? `${prompt} ### ${negative}` : prompt,
-      params: { sampler_name: 'k_euler_a', cfg_scale: fast ? 2 : 7, steps: fast ? 8 : 28, karras: true, n: 1, ...size },
+      params: { sampler_name: 'k_euler_a', cfg_scale: fast ? 2 : 7, steps: fast ? 8 : (isFree ? 24 : 28), karras: true, n: 1, ...hordeSize(width, height, model, { free: isFree }) },
       models: model ? [model] : [],
       nsfw: false,
       censor_nsfw: true,
@@ -169,15 +194,26 @@ const horde = {
       trusted_workers: false,
       slow_workers: true,
       r2: true,
-    };
+    });
     onStatus('Auftrag wird an AI Horde geschickt…');
-    let res;
+    const submit = async (isFree) => {
+      let res;
+      try {
+        res = await fetch(`${HORDE_API}/generate/async`, { method: 'POST', headers: { ...hordeHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify(body(isFree)) });
+      } catch {
+        throw new Error('AI Horde nicht erreichbar. Bist du online?');
+      }
+      return hordeJson(res, 'hat den Auftrag abgelehnt');
+    };
+    let id;
     try {
-      res = await fetch(`${HORDE_API}/generate/async`, { method: 'POST', headers: { ...hordeHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    } catch {
-      throw new Error('AI Horde nicht erreichbar. Bist du online?');
+      ({ id } = await submit(free));
+    } catch (e) {
+      if (e.rc !== 'KudosUpfront' || free) throw e;
+      free = true; // Kudos reichen doch nicht → kostenlose Größe
+      kudosCache = { ...kudosCache, at: Date.now(), kudos: 0 }; // für die nächsten Minuten merken
+      ({ id } = await submit(true));
     }
-    const { id } = await hordeJson(res, 'hat den Auftrag abgelehnt');
     const started = Date.now();
     let delay = 2500;
     for (;;) {
@@ -187,7 +223,7 @@ const horde = {
       try {
         check = await hordeJson(await fetch(`${HORDE_API}/generate/check/${id}`, { headers: hordeHeaders() }), 'Statusfehler');
       } catch (e) {
-        if (Date.now() - started > 20 * 60e3) throw e;
+        if (Date.now() - started > 60 * 60e3) throw e;
         continue; // kurzer Netzaussetzer → weiter warten
       }
       if (check.faulted) throw new Error('AI Horde: Der Server ist beim Zeichnen abgestürzt – bitte noch einmal versuchen.');
@@ -196,11 +232,11 @@ const horde = {
         throw new Error('AI Horde: Gerade kann kein Server dieses Modell zeichnen. Wähle unter „Einstellungen & Stil“ ein anderes Modell oder „Automatisch“.');
       }
       if (check.done) break;
-      if (Date.now() - started > 20 * 60e3) {
+      if (Date.now() - started > 60 * 60e3) {
         fetch(`${HORDE_API}/generate/status/${id}`, { method: 'DELETE', headers: hordeHeaders() }).catch(() => {});
-        throw new Error('AI Horde: Nach 20 Minuten noch nicht fertig – abgebrochen. Später noch einmal versuchen.');
+        throw new Error('AI Horde: Nach 60 Minuten noch nicht fertig – abgebrochen. Probier „Automatisch“ oder ein Modell mit mehr Servern.');
       }
-      onStatus(check.processing ? 'Wird gerade gezeichnet…' : `In der Warteschlange${check.queue_position ? ` (Platz ${check.queue_position})` : ''}${check.wait_time ? `, noch ca. ${check.wait_time} s` : ''}…`);
+      onStatus(check.processing ? 'Wird gerade gezeichnet…' : `In der Warteschlange${check.queue_position ? ` (Platz ${check.queue_position})` : ''}${check.wait_time ? `, noch ca. ${waitText(check.wait_time)}` : ''}…`);
     }
     const status = await hordeJson(await fetch(`${HORDE_API}/generate/status/${id}`, { headers: hordeHeaders() }), 'Ergebnisfehler');
     const gen = status.generations?.[0];

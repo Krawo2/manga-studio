@@ -24,6 +24,8 @@ Neue Projekte zeichnen standardmäßig mit **AI Horde** (aihorde.net), einem kos
 2. In der App unter „Einstellungen & Stil“ → „AI Horde“ einfügen. Ohne Schlüssel ist der anonyme Zugang meist überlastet.
 3. Ein Modell wählen, für Manga am besten aus „Anime & Manga“. Ein Bild dauert je nach Andrang Sekunden bis wenige Minuten.
 
+Ohne Kudos (Punkte) zeichnet AI Horde bei Andrang nur bis etwa 576×576 Pixel kostenlos; die App hält sich automatisch daran und nutzt größere Bilder nur, wenn dein Konto genug Kudos hat. Wartezeiten können ohne Kudos lang sein, am schnellsten geht „Automatisch“.
+
 AI Horde kann keine Vorlagenbilder verarbeiten; die Figuren werden nach ihrem Design-Datenblatt gezeichnet.
 
 ## Daten und Schlüssel

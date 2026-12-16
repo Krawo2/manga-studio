@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { hordeSize, isAnimeModel } from '../src/imageProviders.js';
+import { hordeSize, isAnimeModel, HORDE_FREE_AREA } from '../src/imageProviders.js';
 
 describe('AI Horde', () => {
   it('rechnet Größen auf Vielfache von 64 um, passend zum Modell', () => {
@@ -9,11 +9,19 @@ describe('AI Horde', () => {
       expect(s.height % 64).toBe(0);
       expect(s.width).toBeGreaterThan(s.height);
     }
-    const xl = hordeSize(724, 1024, 'AAM XL');
+    const xl = hordeSize(724, 1024, 'AAM XL', { free: false });
     expect(xl.width * xl.height).toBeLessThanOrEqual(1024 * 1024);
     expect(xl.width * xl.height).toBeGreaterThan(800 * 800);
-    const sd = hordeSize(724, 1024, 'Anything Diffusion');
+    const sd = hordeSize(724, 1024, 'Anything Diffusion', { free: false });
     expect(sd.width * sd.height).toBeLessThanOrEqual(640 * 640);
+  });
+  it('bleibt ohne Kudos in der kostenlosen Größe (max. 576×576 Fläche)', () => {
+    for (const [w, h] of [[724, 1024], [1080, 760], [1200, 300], [300, 1700], [1000, 1000]]) {
+      const s = hordeSize(w, h, 'AAM XL');
+      expect(s.width * s.height).toBeLessThanOrEqual(HORDE_FREE_AREA);
+      expect(s.width % 64 + s.height % 64).toBe(0);
+    }
+    expect(hordeSize(724, 1024, '')).toEqual({ width: 448, height: 640 });
   });
   it('erkennt Anime-Modelle', () => {
     expect(isAnimeModel('Anything Diffusion')).toBe(true);
