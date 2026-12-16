@@ -2,7 +2,7 @@
 import { STYLES, COLOR_MODES, PAGE, panelRects, defaultLayout } from './presets.js';
 import { updateProject, loadProject, saveImage, getImage, deleteImage, findChapter, newId, loadSettings } from './store.js';
 import { getProvider, orphanedHordeJobs, hordeWait } from './imageProviders.js';
-import * as claude from './claude.js';
+import * as ai from './ai.js';
 import { normalizePages } from './plan.js';
 import { resolveCast, styleExampleIds } from './cast.js';
 
@@ -80,7 +80,7 @@ export async function planChapter(projectId, chapterId, progress = noop) {
   const project = await loadProject(projectId);
   const chapter = findChapter(project, chapterId);
   if (!chapter.story?.trim()) throw new Error('Das Kapitel hat noch keinen Story-Text.');
-  const plannedPages = await claude.planChapter(project, chapter);
+  const plannedPages = await ai.planChapter(project, chapter);
   await applyPlan(projectId, chapterId, plannedPages);
   progress({ done: 1, message: `${plannedPages.length} Seiten geplant` });
 }
@@ -155,7 +155,7 @@ export async function generateCover(projectId, kind, { idea, prompt: givenPrompt
   let prompt = givenPrompt?.trim();
   if (!prompt) {
     progress({ message: 'Die KI entwirft das Motiv…' });
-    prompt = await claude.coverPrompt(project, kind, null, idea);
+    prompt = await ai.coverPrompt(project, kind, null, idea);
   }
   progress({ message: 'Bild wird gezeichnet…' });
   const chars = project.characters.map((c) => c.name);
@@ -170,7 +170,7 @@ export async function generateChapterTitle(projectId, chapterId, { idea, prompt:
   let prompt = givenPrompt?.trim();
   if (!prompt) {
     progress({ message: 'Die KI entwirft das Kapitelbild…' });
-    prompt = await claude.coverPrompt(project, 'chapter', chapter, idea);
+    prompt = await ai.coverPrompt(project, 'chapter', chapter, idea);
   }
   progress({ message: 'Bild wird gezeichnet…' });
   const chars = project.characters.map((c) => c.name).filter((n) => prompt.includes(n));

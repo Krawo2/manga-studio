@@ -116,7 +116,7 @@ button:disabled { opacity: .5; cursor: wait; }
   .dlg { grid-template-columns: 1fr 1fr; }
 }
 
-/* Kopier-Dialog (Claude über claude.ai) */
+/* Kopier-Dialog (Prompt in einen KI-Chat kopieren) */
 dialog.bridge {
   width: min(640px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto;
   border: 0; border-radius: 14px; padding: 22px; box-shadow: 0 20px 60px #0005;

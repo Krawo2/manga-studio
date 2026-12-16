@@ -1,37 +1,16 @@
 // Alles, was die Text-KI erledigt: Charakteranalyse, Seiten-/Panelplanung, Cover-Prompts.
-// Zwei Anbieter: Google Gemini (kostenloser Schlüssel, keine Kreditkarte) oder Claude.
-// Schlüssel bleiben in diesem Browser (localStorage) und gehen nur an den jeweiligen Anbieter.
+// Automatisch über Google Gemini (kostenloser Schlüssel, keine Kreditkarte, kein Guthaben).
 // Ohne Schlüssel nutzt die App den Kopierweg über einen beliebigen KI-Chat.
-import Anthropic from '@anthropic-ai/sdk';
+// Der Schlüssel bleibt in diesem Browser (localStorage) und geht nur an Google.
 import { STYLES, COLOR_MODES, SHOTS } from './presets.js';
 import { loadSettings, saveSettings } from './store.js';
 import { extractJson } from './plan.js';
 import { blobToBase64 } from './render.js';
 import { castList } from './cast.js';
 
-export const MODEL = 'claude-opus-5-5';
-
-let client;
-let clientKey;
-function getClient() {
-  const key = loadSettings().anthropicKey;
-  if (!key) throw new Error('Bitte zuerst unter „Einstellungen“ deinen Claude-API-Schlüssel eintragen.');
-  if (!client || clientKey !== key) {
-    client = new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true, maxRetries: 2 });
-    clientKey = key;
-  }
-  return client;
-}
-
-// Welche Text-KI läuft automatisch? Gemini hat Vorrang, weil kostenlos.
-export function textProvider() {
-  const s = loadSettings();
-  if (s.geminiKey) return 'gemini';
-  if (s.anthropicKey) return 'claude';
-  return null;
-}
-export const isConfigured = () => Boolean(textProvider());
-export const providerName = () => ({ gemini: 'Gemini', claude: 'Claude' }[textProvider()] || 'die KI');
+// Läuft die Text-KI automatisch (Gemini-Schlüssel da) oder über den Kopierweg?
+export const isConfigured = () => Boolean(loadSettings().geminiKey);
+export const providerName = () => (isConfigured() ? 'Gemini' : 'die KI');
 
 // --- Google Gemini ------------------------------------------------------------
 const GEMINI_API = 'https://generativelanguage.googleapis.com/v1beta';
@@ -113,39 +92,10 @@ async function askGemini({ system, content, schema, maxTokens }) {
 }
 
 // Ein Aufruf mit serverseitigem Fallback bei Ablehnungen (refusal) und optionalem JSON-Schema.
-async function ask({ system, content, schema, effort = 'medium', maxTokens = 16000 }) {
-  if (textProvider() === 'gemini') {
-    // Gemini kennt kein Ausgabe-Schema bei allen Modellen → Schema zusätzlich in den Prompt
-    const withSchema = schema ? [...content, { type: 'text', text: `\nAnswer with JSON only, matching this JSON schema:\n${JSON.stringify(schema)}` }] : content;
-    return askGemini({ system, content: withSchema, schema, maxTokens });
-  }
-  // Streaming verhindert HTTP-Timeouts bei langen Planungen; wir brauchen nur das Endergebnis.
-  const response = await getClient().beta.messages.stream({
-    model: MODEL,
-    max_tokens: maxTokens,
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
-    output_config: {
-      effort,
-      ...(schema ? { format: { type: 'json_schema', schema } } : {}),
-    },
-    system,
-    messages: [{ role: 'user', content }],
-  }).finalMessage();
-
-  if (response.stop_reason === 'refusal') {
-    throw new Error(`Claude hat die Anfrage abgelehnt: ${response.stop_details?.explanation || 'ohne Begründung'}`);
-  }
-  if (response.stop_reason === 'max_tokens') {
-    throw new Error('Antwort wurde abgeschnitten (zu lang). Bitte Kapitel kürzen oder weniger Seiten anfordern.');
-  }
-  const text = response.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-  if (!schema) return text.trim();
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new Error('Claude hat kein gültiges JSON geliefert.');
-  }
+async function ask({ system, content, schema, maxTokens = 16000 }) {
+  // Schema zusätzlich in den Prompt, falls das Modell kein Ausgabe-Schema unterstützt
+  const withSchema = schema ? [...content, { type: 'text', text: `\nAnswer with JSON only, matching this JSON schema:\n${JSON.stringify(schema)}` }] : content;
+  return askGemini({ system, content: withSchema, schema, maxTokens });
 }
 
 function styleContext(project) {
@@ -189,7 +139,7 @@ export async function analyzeCharacter(project, character, images) {
     imageBlocks.push({ type: 'image', source: { type: 'base64', media_type: blob.type || 'image/jpeg', data: await blobToBase64(blob) } });
   }
   const content = [...imageBlocks, { type: 'text', text: characterTask(project, character) }];
-  return ask({ system: CHARACTER_SYSTEM, content, effort: 'low', maxTokens: 4000 });
+  return ask({ system: CHARACTER_SYSTEM, content, maxTokens: 4000 });
 }
 
 // --- 2. Kapitel in Seiten und Panels zerlegen -----------------------------
@@ -268,7 +218,7 @@ Rules:
 }
 
 export async function planChapter(project, chapter) {
-  const result = await ask({ system: PLAN_SYSTEM, content: [{ type: 'text', text: planTask(project, chapter) }], schema: PLAN_SCHEMA, effort: 'high', maxTokens: 32000 });
+  const result = await ask({ system: PLAN_SYSTEM, content: [{ type: 'text', text: planTask(project, chapter) }], schema: PLAN_SCHEMA, maxTokens: 32000 });
   return result.pages;
 }
 
@@ -303,10 +253,10 @@ Describe composition, characters (with their key visual traits), pose, backgroun
 }
 
 export async function coverPrompt(project, kind, chapter, userIdea) {
-  return ask({ system: COVER_SYSTEM, content: [{ type: 'text', text: coverTask(project, kind, chapter, userIdea) }], effort: 'low', maxTokens: 4000 });
+  return ask({ system: COVER_SYSTEM, content: [{ type: 'text', text: coverTask(project, kind, chapter, userIdea) }], maxTokens: 4000 });
 }
 
-// --- Ohne API-Schlüssel: Prompts zum Kopieren in einen claude.ai-Chat -------
+// --- Ohne API-Schlüssel: Prompts zum Kopieren in einen KI-Chat ---------------
 // Die Antwort fügt man anschließend wieder in die App ein.
 
 export function manualCharacterPrompt(project, character) {
@@ -355,7 +305,7 @@ Output a single dense paragraph, max 120 words, no headings.`;
 }
 
 export async function describeVariant(project, character, label) {
-  return ask({ system: VARIANT_SYSTEM, content: [{ type: 'text', text: variantTask(project, character, label) }], effort: 'low', maxTokens: 4000 });
+  return ask({ system: VARIANT_SYSTEM, content: [{ type: 'text', text: variantTask(project, character, label) }], maxTokens: 4000 });
 }
 
 export function manualVariantPrompt(project, character, label) {
@@ -412,7 +362,7 @@ Return:
 }
 
 export async function detectUniverse(project) {
-  return ask({ system: UNIVERSE_SYSTEM, content: [{ type: 'text', text: universeTask(project) }], schema: UNIVERSE_SCHEMA, effort: 'medium', maxTokens: 8000 });
+  return ask({ system: UNIVERSE_SYSTEM, content: [{ type: 'text', text: universeTask(project) }], schema: UNIVERSE_SCHEMA, maxTokens: 8000 });
 }
 
 export function manualUniversePrompt(project) {

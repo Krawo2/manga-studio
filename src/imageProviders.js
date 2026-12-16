@@ -77,7 +77,7 @@ function referenceInstructions(nChars, nStyles) {
 }
 
 const openai = {
-  label: 'OpenAI Bild-API (gpt-image, mit Referenzbildern)',
+  label: 'OpenAI Bild-API (kostenpflichtig)',
   available: () => Boolean(loadSettings().openaiKey),
   async generate({ prompt, width, height, references = [], styleReferences = [] }) {
     const s = loadSettings();

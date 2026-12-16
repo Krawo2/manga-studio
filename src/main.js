@@ -2,7 +2,7 @@
 import './style.css';
 import * as store from './store.js';
 import * as gen from './generate.js';
-import * as claude from './claude.js';
+import * as ai from './ai.js';
 import { STYLES, COLOR_MODES, LAYOUTS, SHOTS, defaultLayout } from './presets.js';
 import { providerInfo, hordeModels } from './imageProviders.js';
 import { pageSvg, coverSvg, chapterTitleSvg } from './compose.js';
@@ -114,7 +114,7 @@ function chatBridge({ title, intro, prompt, attachHint, answerLabel, validate = 
         el('li', {},
           el('button', { class: 'primary', onclick: async () => { copied.textContent = (await copyText(prompt, fallback)) ? '✓ kopiert' : 'Bitte den Text unten markieren und kopieren'; } }, '📋 Prompt kopieren'),
           ' ', copied, fallback),
-        el('li', {}, 'In einem neuen Chat bei einer KI deiner Wahl einfügen und absenden – kostenlos z. B. ', chatLink('https://chatgpt.com/', 'ChatGPT'), ', ', chatLink('https://gemini.google.com/app', 'Gemini'), ' oder ', chatLink('https://claude.ai/new', 'Claude'), '.', attachHint ? el('strong', { class: 'attach' }, ` ${attachHint}`) : null),
+        el('li', {}, 'In einem neuen Chat bei einer KI deiner Wahl einfügen und absenden – kostenlos z. B. ', chatLink('https://chatgpt.com/', 'ChatGPT'), ', ', chatLink('https://gemini.google.com/app', 'Gemini'), ' oder ', chatLink('https://chat.mistral.ai/', 'Le Chat'), '.', attachHint ? el('strong', { class: 'attach' }, ` ${attachHint}`) : null),
         el('li', {}, 'Die komplette Antwort kopieren (Kopieren-Symbol unter der Antwort) und hier einfügen:', answer),
       ),
       error,
@@ -140,10 +140,10 @@ function chatBridge({ title, intro, prompt, attachHint, answerLabel, validate = 
   });
 }
 
-// Claude fragen: mit Schlüssel automatisch, sonst über den Kopier-Dialog.
-async function askClaude({ title, intro, busy, api, manualPrompt, validate = cleanAnswer, answerLabel, attachHint }) {
-  if (claude.isConfigured()) {
-    const t = el('div', { class: 'job running' }, el('strong', {}, title), el('div', {}, busy || `${claude.providerName()} denkt nach…`), el('div', { class: 'bar' }, el('div', { class: 'indet' })));
+// KI fragen: mit Gemini-Schlüssel automatisch, sonst über den Kopier-Dialog.
+async function askAI({ title, intro, busy, api, manualPrompt, validate = cleanAnswer, answerLabel, attachHint }) {
+  if (ai.isConfigured()) {
+    const t = el('div', { class: 'job running' }, el('strong', {}, title), el('div', {}, busy || `${ai.providerName()} denkt nach…`), el('div', { class: 'bar' }, el('div', { class: 'indet' })));
     $('#jobs').append(t);
     try { return await api(); } finally { t.remove(); }
   }
@@ -203,7 +203,7 @@ function renderNav() {
 function renderStatus() {
   const prov = state.project ? providerInfo()[state.project.imageProvider] : null;
   $('#status').replaceChildren(
-    claude.isConfigured() ? `Text: ${claude.providerName()} ✓` : 'Text: KI-Chat (Kopieren)',
+    ai.isConfigured() ? `Text: ${ai.providerName()} ✓` : 'Text: KI-Chat (Kopieren)',
     prov ? ' · ' : '',
     prov ? (prov.available ? `Bilder: ${prov.label.split('(')[0]}` : el('a', { class: 'warn', onclick: () => { state.view = 'keys'; render(); } }, 'Bildgenerator nicht eingerichtet')) : '',
   );
@@ -247,11 +247,6 @@ function viewKeys() {
       ),
       field('Gemini-API-Schlüssel', input('geminiKey', { type: 'password', placeholder: 'AIza…', autocomplete: 'off' })),
       el('p', { class: 'hint small' }, 'Hinweis: Bei der kostenlosen Stufe darf Google die Eingaben zur Verbesserung seiner Dienste verwenden. Schreib also nichts sehr Privates in deine Story. Ohne Schlüssel funktioniert alles über „Prompt kopieren“ mit einem KI-Chat deiner Wahl.'),
-    ),
-    el('div', { class: 'card' },
-      el('h2', { style: 'margin-top:0' }, 'Text-KI: Claude (optional, kostenpflichtig)'),
-      el('p', { class: 'hint' }, 'Nur falls du einen Claude-API-Schlüssel hast (kostet API-Guthaben). Ist ein Gemini-Schlüssel eingetragen, wird Gemini verwendet.'),
-      field('Claude-API-Schlüssel (platform.claude.com → API Keys)', input('anthropicKey', { type: 'password', placeholder: 'sk-ant-…', autocomplete: 'off' })),
     ),
     el('div', { class: 'card' },
       el('h2', { style: 'margin-top:0' }, 'Bildgenerator'),
@@ -385,12 +380,12 @@ async function detectUniverse(btn) {
     if (!p.chapters.some((c) => c.story?.trim()) && !p.worldNotes?.trim()) {
       throw new Error('Schreib zuerst etwas Story (in einem Kapitel) oder Notizen zur Welt – daran erkennt die KI das Universum.');
     }
-    const result = await askClaude({
+    const result = await askAI({
       title: 'Universum erkennen',
       intro: 'Die KI prüft, ob deine Story in einer bekannten Welt spielt.',
       busy: 'Die KI liest deine Story…',
-      api: async () => normalizeUniverse(await claude.detectUniverse(p)),
-      manualPrompt: () => claude.manualUniversePrompt(p),
+      api: async () => normalizeUniverse(await ai.detectUniverse(p)),
+      manualPrompt: () => ai.manualUniversePrompt(p),
       validate: parseUniverseAnswer,
       answerLabel: 'Ergebnis ansehen',
     });
@@ -484,15 +479,15 @@ async function analyze(cid, btn) {
     const c = state.project.characters.find((x) => x.id === cid);
     if (!c.images.length) throw new Error('Bitte zuerst ein Beispielbild hochladen.');
     let appearance;
-    if (claude.isConfigured()) {
-      toast(`${claude.providerName()} analysiert die Beispielbilder…`, 'running');
+    if (ai.isConfigured()) {
+      toast(`${ai.providerName()} analysiert die Beispielbilder…`, 'running');
       const blobs = (await Promise.all(c.images.slice(0, 4).map(store.getImage))).filter(Boolean);
-      appearance = await claude.analyzeCharacter(state.project, c, blobs);
+      appearance = await ai.analyzeCharacter(state.project, c, blobs);
     } else {
       appearance = await chatBridge({
         title: `${c.name} mit KI analysieren`,
         intro: 'Die KI beschreibt das Aussehen so genau, dass die Bild-KI die Figur in jedem Panel gleich zeichnen kann.',
-        prompt: claude.manualCharacterPrompt(state.project, c),
+        prompt: ai.manualCharacterPrompt(state.project, c),
         attachHint: `Hänge im Chat die Beispielbilder von ${c.name} an (📎 bzw. +).`,
         validate: cleanAnswer,
       });
@@ -531,11 +526,11 @@ async function describeVariant(cid, vid, btn) {
     const c = state.project.characters.find((x) => x.id === cid);
     const v = c.variants.find((x) => x.id === vid);
     if (!c.appearance && !c.description) throw new Error(`Bitte zuerst ${c.name} beschreiben oder analysieren lassen.`);
-    const appearance = await askClaude({
+    const appearance = await askAI({
       title: `${c.name} (${v.label}) beschreiben`,
       intro: 'Die KI leitet aus dem Grund-Design die neue Version ab – erkennbar dieselbe Figur, aber angepasst.',
-      api: () => claude.describeVariant(state.project, c, v.label),
-      manualPrompt: () => claude.manualVariantPrompt(state.project, c, v.label),
+      api: () => ai.describeVariant(state.project, c, v.label),
+      manualPrompt: () => ai.manualVariantPrompt(state.project, c, v.label),
     });
     if (appearance) await mutate((pp) => { findChar(pp, cid).variants.find((x) => x.id === vid).appearance = appearance; });
   });
@@ -657,14 +652,14 @@ function viewChapter(cid) {
           await mutate((pp) => { store.findChapter(pp, cid).story = story.value; }, { rerender: false });
           if (ch.pages.length && !confirm('Die bestehenden Seiten werden durch eine neue Planung ersetzt. Fortfahren?')) return;
           const oldImages = ch.pages.flatMap((pg) => pg.panels.map((x) => x.image)).filter(Boolean);
-          if (claude.isConfigured()) {
+          if (ai.isConfigured()) {
             await runTask('Kapitel planen', (progress) => gen.planChapter(pid, cid, progress));
           } else {
             const project = await store.loadProject(pid);
             const pages = await chatBridge({
               title: 'Seiten mit KI planen',
               intro: 'Die KI teilt deine Story in Seiten und Panels auf und schreibt die Sprechblasentexte.',
-              prompt: claude.manualPlanPrompt(project, store.findChapter(project, cid)),
+              prompt: ai.manualPlanPrompt(project, store.findChapter(project, cid)),
               answerLabel: 'Seiten übernehmen',
               validate: parsePlanAnswer,
             });
@@ -720,7 +715,7 @@ function chapterTitleCard(ch) {
       el('div', { style: 'margin-top:8px' }, field('Prompt', prompt)),
       el('div', { class: 'row', style: 'margin-top:10px' },
         el('button', { class: 'primary', onclick: (e) => guarded(e.target, async () => {
-          const opts = claude.isConfigured() ? { idea: idea.value } : await manualImagePrompt('Kapitelbild entwerfen', claude.manualCoverPrompt(state.project, 'chapter', ch, idea.value));
+          const opts = ai.isConfigured() ? { idea: idea.value } : await manualImagePrompt('Kapitelbild entwerfen', ai.manualCoverPrompt(state.project, 'chapter', ch, idea.value));
           if (opts) await runTask('Kapitelbild', (pr) => gen.generateChapterTitle(pid, ch.id, opts, pr));
         }) }, '✨ Motiv entwerfen & zeichnen'),
         el('button', { class: 'secondary', onclick: (e) => guarded(e.target, () => runTask('Kapitelbild', (pr) => gen.generateChapterTitle(pid, ch.id, { prompt: prompt.value }, pr))) }, 'Mit diesem Prompt zeichnen'),
@@ -830,7 +825,7 @@ function viewCovers() {
         el('div', { style: 'margin-top:8px' }, field('Prompt', prompt)),
         el('div', { class: 'row', style: 'margin-top:10px' },
           el('button', { class: 'primary', onclick: (e) => guarded(e.target, async () => {
-            const opts = claude.isConfigured() ? { idea: idea.value } : await manualImagePrompt(`${title} entwerfen`, claude.manualCoverPrompt(state.project, kind, null, idea.value));
+            const opts = ai.isConfigured() ? { idea: idea.value } : await manualImagePrompt(`${title} entwerfen`, ai.manualCoverPrompt(state.project, kind, null, idea.value));
             if (opts) await runTask('Cover', (pr) => gen.generateCover(p.id, kind, opts, pr));
           }) }, '✨ Entwerfen & zeichnen'),
           el('button', { class: 'secondary', onclick: (e) => guarded(e.target, () => runTask('Cover', (pr) => gen.generateCover(p.id, kind, { prompt: prompt.value }, pr))) }, 'Prompt zeichnen'),
@@ -878,7 +873,6 @@ $('#newProject').addEventListener('click', () => guarded(null, async () => {
   const title = prompt('Titel des neuen Manga:', 'Mein Manga');
   if (!title) return;
   const p = store.blankProject(title);
-  if (store.loadSettings().openaiKey) p.imageProvider = 'openai';
   await store.saveProject(p);
   state.view = 'settings';
   await loadProjects(p.id);

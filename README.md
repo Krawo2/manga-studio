@@ -36,23 +36,22 @@ AI Horde kann keine Vorlagenbilder verarbeiten; die Figuren werden nach ihrem De
 ## Daten und Schlüssel
 
 - Projekte und Bilder liegen in **IndexedDB im Browser**. Mach regelmäßig unter „Export & Sicherung“ eine Sicherung.
-- API-Schlüssel trägst du in der App unter „API-Schlüssel“ ein. Sie bleiben in diesem Browser (localStorage) und gehen nur direkt an den jeweiligen Anbieter (Google, AI Horde, Anthropic, OpenAI).
+- API-Schlüssel trägst du in der App unter „API-Schlüssel“ ein. Sie bleiben in diesem Browser (localStorage) und gehen nur direkt an den jeweiligen Anbieter (Google, AI Horde, OpenAI).
 
 | Dienst | Wofür | Schlüssel |
 |---|---|---|
 | Google Gemini | Story-Planung, Charakteranalyse, Versionen, Universum, Cover-Motive | **kostenlos** auf aistudio.google.com/apikey, ohne Kreditkarte (Tageslimit) |
-| KI-Chat zum Kopieren | wie Gemini, ganz ohne Schlüssel | ChatGPT, Gemini, Claude … im Browser |
+| KI-Chat zum Kopieren | wie Gemini, ganz ohne Schlüssel | ChatGPT, Gemini, Le Chat … im Browser |
 | AI Horde | Panels zeichnen | **kostenlos** auf aihorde.net/register |
-| Claude (optional) | wie Gemini, automatisch | kostenpflichtig; wird nur genutzt, wenn kein Gemini-Schlüssel eingetragen ist |
-| OpenAI Bild-API | Panels zeichnen, mit Charakter-Referenzbildern | platform.openai.com |
+| OpenAI Bild-API (optional) | Panels zeichnen, mit Charakter-Referenzbildern | **kostenpflichtig**, platform.openai.com |
 | Stable Diffusion lokal (optional) | Panels zeichnen, kostenlos auf eigener Grafikkarte | WebUI mit `--api --cors-allow-origins=<Seitenadresse>` |
 | Platzhalter | Testen ohne Schlüssel | – |
 
 ### Ohne Text-KI-Schlüssel
 
-Ohne Gemini- oder Claude-Schlüssel öffnet die App bei jedem KI-Schritt einen Dialog:
+Ohne Gemini-Schlüssel öffnet die App bei jedem KI-Schritt einen Dialog:
 1. **Prompt kopieren**
-2. In einem neuen Chat bei einer KI deiner Wahl einfügen (ChatGPT, Gemini, Claude …). Für die Charakteranalyse hängst du dort die Beispielbilder an.
+2. In einem neuen Chat bei einer KI deiner Wahl einfügen (ChatGPT, Gemini, Le Chat …). Für die Charakteranalyse hängst du dort die Beispielbilder an.
 3. Die Antwort kopieren und in der App einfügen.
 
 Bei der Seitenplanung antwortet die KI mit JSON. Die App liest es tolerant ein, Text drumherum und Kommas am Ende sind kein Problem.
@@ -82,7 +81,7 @@ Jeder Push auf `main` baut die App und veröffentlicht sie über `.github/workfl
 
 ```
 src/main.js            Oberfläche
-src/claude.js          Text-KI (Gemini oder Claude): Charakteranalyse, Versionen, Universum, Kapitelplanung (JSON-Schema), Cover-Motive
+src/ai.js              Text-KI (Gemini oder Kopierweg): Charakteranalyse, Versionen, Universum, Kapitelplanung (JSON-Schema), Cover-Motive
 src/cast.js            Figuren und ihre Versionen (Namen, Referenzbilder)
 src/background.js      Hintergrund-Modus fürs Handy, Benachrichtigungen
 src/lightbox.js        Bildbetrachter (Bilder groß ansehen, zoomen, blättern)

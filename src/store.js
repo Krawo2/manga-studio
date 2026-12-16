@@ -132,9 +132,17 @@ export function findChapter(p, chapterId) {
 // --- Einstellungen (pro Gerät, nur in diesem Browser) ----------------------
 
 const SETTINGS_KEY = 'manga-studio-settings';
+// Früher gab es einen Claude-Schlüssel – der wird entfernt, die App nutzt Anthropic nicht mehr.
+(() => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+    if ('anthropicKey' in raw) { delete raw.anthropicKey; localStorage.setItem(SETTINGS_KEY, JSON.stringify(raw)); }
+  } catch { /* nichts zu tun */ }
+})();
+
 export function loadSettings() {
-  try { return { anthropicKey: '', openaiKey: '', openaiModel: 'gpt-image-1', openaiQuality: 'medium', a1111Url: '', hordeKey: '', geminiKey: '', geminiModel: '', concurrency: 2, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; }
-  catch { return { anthropicKey: '', openaiKey: '', openaiModel: 'gpt-image-1', openaiQuality: 'medium', a1111Url: '', hordeKey: '', geminiKey: '', geminiModel: '', concurrency: 2 }; }
+  try { return { openaiKey: '', openaiModel: 'gpt-image-1', openaiQuality: 'medium', a1111Url: '', hordeKey: '', geminiKey: '', geminiModel: '', concurrency: 2, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; }
+  catch { return { openaiKey: '', openaiModel: 'gpt-image-1', openaiQuality: 'medium', a1111Url: '', hordeKey: '', geminiKey: '', geminiModel: '', concurrency: 2 }; }
 }
 export function saveSettings(s) {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
