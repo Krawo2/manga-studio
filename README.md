@@ -16,7 +16,7 @@ Sie läuft komplett im Browser und wird über GitHub Pages veröffentlicht. Es g
 - **Story von Hand**: Die KI teilt sie in Seiten (1–6 Panels), Kameraeinstellungen und Dialoge auf. Alles bleibt editierbar, auch Layouts (13 Vorlagen), Sprechblasenarten und die Reihenfolge. Jedes Panel kann einzeln neu gezeichnet werden.
 - **Zeichenstile**: Shōnen, Shōjo, Seinen, Gekiga, Chibi, Retro, Bleistift, Webtoon. **Kolorierung**: Schwarz-Weiß mit Rasterfolie, Graustufen, Farbe, Aquarell. **Leserichtung**: japanisch oder westlich.
 - **Cover**: Frontcover, Farbseite/Coverpage, Rückseite mit Klappentext und ein Titelbild pro Kapitel.
-- **Stil-Vorbild**: Unter „Einstellungen & Stil“ ein Beispielbild hochladen, nur für den Zeichenstil. Die KI beschreibt daraus Strich, Schattierung, Raster, Proportionen und Farben (ohne Figuren oder Motiv); die Beschreibung geht bei jedem Bild vorne mit. Funktioniert mit jedem Bildgenerator, auch kostenlos mit AI Horde.
+- **Stil-Vorbild**: Unter „Einstellungen & Stil“ ein Beispielbild hochladen, nur für den Zeichenstil. Die KI beschreibt daraus Strich, Schattierung, Raster, Proportionen und Farben (ohne Figuren oder Motiv) und was zu vermeiden ist; die Beschreibung ersetzt dann die Stil-Voreinstellung und geht bei jedem Bild vorne mit. Funktioniert mit jedem Bildgenerator, auch kostenlos mit AI Horde.
 - **Bilder groß ansehen**: Tippen auf ein Bild (Figuren, Seiten, Cover, Kapitelbilder) öffnet es bildschirmfüllend. Erneut tippen zoomt hinein, wischen blättert, ✕ oder die Zurück-Taste schließt.
 - **Export**: einzelne Seiten als PNG oder der ganze Band als PDF (B5). **Sicherung**: das Projekt inklusive Bilder als JSON-Datei, auch zum Übertragen auf ein anderes Gerät.
 
@@ -28,11 +28,11 @@ Neue Projekte zeichnen standardmäßig mit **AI Horde** (aihorde.net), einem kos
 2. In der App unter „Einstellungen & Stil“ → „AI Horde“ einfügen. Ohne Schlüssel ist der anonyme Zugang meist überlastet.
 3. Ein Modell wählen, für Manga am besten aus „Anime & Manga“. Ein Bild dauert je nach Andrang Sekunden bis wenige Minuten.
 
-Ohne Kudos (Punkte) zeichnet AI Horde bei Andrang nur bis etwa 576×576 Pixel kostenlos; die App hält sich automatisch daran und nutzt größere Bilder nur, wenn dein Konto genug Kudos hat. Wartezeiten können ohne Kudos lang sein, am schnellsten geht „Automatisch“.
+Ohne Kudos (Punkte) zeichnet AI Horde bei Andrang nur bis etwa 576×576 Pixel kostenlos; die App hält sich automatisch daran und nutzt größere Bilder nur, wenn dein Konto genug Kudos hat. Wartezeiten können ohne Kudos lang sein. „Automatisch – Anime XL“ nutzt moderne Anime-Modelle (Hassaku XL, Nova Anime XL, Animagine XL) mit passenden Qualitäts-Tags und schärft das kleine Gratis-Bild mit einem Anime-Hochskalierer nach; „Irgendein Modell“ ist schneller, der Stil aber Zufall.
 
 AI Horde kann keine Vorlagenbilder verarbeiten; die Figuren werden nach ihrem Design-Datenblatt gezeichnet.
 
-**Im Hintergrund weiterzeichnen:** Während gezeichnet wird, darf die App am Handy minimiert oder der Bildschirm aus sein. Damit der Browser die Seite nicht einfriert, spielt sie einen unhörbaren Ton ab (Medien-Benachrichtigung „Manga Studio“ mit Fortschritt) und meldet sich per Benachrichtigung, wenn alles fertig ist. Wird die App trotzdem beendet, holt sie offene Aufträge beim nächsten Öffnen ab – AI Horde hebt sie etwa 10 Minuten auf. Abschaltbar unter „Einstellungen & Stil“ → „AI Horde“.
+**Im Hintergrund weiterzeichnen:** Während gezeichnet wird, darf die App am Handy minimiert oder der Bildschirm aus sein. Damit der Browser die Seite nicht einfriert, spielt sie einen unhörbaren Ton ab (Medien-Benachrichtigung „Manga Studio“ mit Fortschritt) und meldet sich per Benachrichtigung, wenn alles fertig ist. Wird die App trotzdem beendet, holt sie offene Aufträge beim nächsten Öffnen ab. AI Horde löscht Aufträge, die 20 Minuten in der Warteschlange stehen, ohne dass ein Server sie übernimmt; die App reiht sie dann automatisch neu ein (bis zu 3-mal). Abschaltbar unter „Einstellungen & Stil“ → „AI Horde“.
 
 ## Daten und Schlüssel
 

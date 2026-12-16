@@ -380,8 +380,11 @@ const STYLE_SYSTEM = 'You are an art director who describes drawing styles preci
 function styleTask() {
   return `The attached image(s) are ART STYLE references for a manga. Describe ONLY the drawing style so an image generator can reproduce it in completely different scenes:
 line work and inking (thickness, texture), shading and screentones/hatching, coloring and palette (or black-and-white treatment), anatomy and proportions, face and eye style, level of detail, background treatment, overall mood.
+Also name the rendering type precisely (e.g. "modern anime key visual, digital cel shading" vs. "90s anime screencap" vs. "ink manga page with screentones" vs. "soft watercolor painting").
 Do NOT mention any characters, people, creatures, objects, clothing, poses, places or composition from the image. Do not name artists or franchises.
-Output one line of comma-separated English style keywords and short phrases, max 45 words, no heading, no quotes.`;
+Answer with exactly two lines, in English:
+STYLE: comma-separated style keywords and short phrases, max 45 words
+AVOID: comma-separated looks that would clearly NOT match this style (e.g. watercolor, painterly, blurry, sketchy, realistic, 3d render), max 15 words`;
 }
 
 export async function describeStyle(project, images) {
@@ -398,5 +401,5 @@ export function manualStylePrompt() {
 
 ${styleTask()}
 
-Answer with only that one line.`;
+Answer with only those two lines.`;
 }

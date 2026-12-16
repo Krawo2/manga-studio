@@ -126,6 +126,24 @@ export const isAnimeModel = (name) => !isAdultModel(name) && /anim|anything|coun
 const isXL = (name) => /xl|pony|illustrious|noob|flux|sd3/i.test(name);
 const isFast = (name) => /turbo|lightning|hyper|schnell/i.test(name);
 
+// „Automatisch“ = moderne SDXL-Anime-Modelle (klarer Strich, Cel-Shading, satte Farben).
+// „*“ = irgendein freies Modell (am schnellsten, Stil zufällig).
+export const HORDE_AUTO_MODELS = ['Hassaku XL', 'Nova Anime XL', 'Animagine XL'];
+export const hordeModelList = (model) => (model === '*' ? [] : model ? [model] : HORDE_AUTO_MODELS);
+
+// Feinschliff je nach Modellfamilie: Qualitäts-Tags, Negativ-Prompt, Hochskalierer.
+export function hordeTuning(models) {
+  const names = models.join(' ');
+  const anime = models.length > 0 && models.every(isAnimeModel);
+  const xl = models.length > 0 && models.every(isXL);
+  const pony = /pony/i.test(names);
+  const prefix = pony ? 'score_9, score_8_up, score_7_up, source_anime, '
+    : anime && xl ? 'masterpiece, best quality, very aesthetic, absurdres, '
+    : anime ? 'masterpiece, best quality, ' : '';
+  const negative = 'worst quality, low quality, lowres, blurry, jpeg artifacts, bad hands, extra digits, deformed';
+  return { prefix, negative, xl, upscaler: anime ? 'RealESRGAN_x4plus_anime_6B' : 'RealESRGAN_x2plus' };
+}
+
 // Größe passend zum Modell: SDXL ~1 Megapixel, ältere Modelle ~0,6 MP, immer Vielfache von 64.
 // Ohne Kudos (Punkte) zeichnet AI Horde bei Andrang nur bis 576×576 Pixel Fläche kostenlos.
 export const HORDE_FREE_AREA = 576 * 576;
@@ -208,19 +226,24 @@ export async function hordeWait(id, { onStatus = () => {}, startedAt = Date.now(
       try {
         check = await hordeJson(await fetch(`${HORDE_API}/generate/check/${id}`, { headers: hordeHeaders() }), 'Statusfehler');
       } catch (e) {
-        if (e.status === 404) throw new Error('AI Horde: Der Auftrag ist abgelaufen (die App war zu lange nicht aktiv). Bitte noch einmal zeichnen.');
+        if (e.status === 404) {
+          // AI Horde löscht Aufträge, die 20 Minuten warten, ohne dass ein Server sie übernimmt.
+          const err = new Error('AI Horde: Der Auftrag stand über 20 Minuten in der Warteschlange und wurde von AI Horde gelöscht. Bitte später noch einmal zeichnen – mit eigenem Horde-Schlüssel geht es meist schneller.');
+          err.expired = true;
+          throw err;
+        }
         if (Date.now() - startedAt > 60 * 60e3) throw e;
         continue; // kurzer Netzaussetzer → weiter warten
       }
       if (check.faulted) throw new Error('AI Horde: Der Server ist beim Zeichnen abgestürzt – bitte noch einmal versuchen.');
       if (check.is_possible === false) {
         fetch(`${HORDE_API}/generate/status/${id}`, { method: 'DELETE', headers: hordeHeaders() }).catch(() => {});
-        throw new Error('AI Horde: Gerade kann kein Server dieses Modell zeichnen. Wähle unter „Einstellungen & Stil“ ein anderes Modell oder „Automatisch“.');
+        throw new Error('AI Horde: Gerade kann kein Server dieses Modell zeichnen. Wähle unter „Einstellungen & Stil“ ein anderes Modell oder „Irgendein Modell“.');
       }
       if (check.done) break;
       if (Date.now() - startedAt > 60 * 60e3) {
         fetch(`${HORDE_API}/generate/status/${id}`, { method: 'DELETE', headers: hordeHeaders() }).catch(() => {});
-        throw new Error('AI Horde: Nach 60 Minuten noch nicht fertig – abgebrochen. Probier „Automatisch“ oder ein Modell mit mehr Servern.');
+        throw new Error('AI Horde: Nach 60 Minuten noch nicht fertig – abgebrochen. Probier ein Modell mit mehr Servern oder „Irgendein Modell“.');
       }
       onStatus(check.processing ? 'Wird gerade gezeichnet…' : `In der Warteschlange${check.queue_position ? ` (Platz ${check.queue_position})` : ''}${check.wait_time ? `, noch ca. ${waitText(check.wait_time)}` : ''}…`);
     }
@@ -240,17 +263,57 @@ export async function hordeWait(id, { onStatus = () => {}, startedAt = Date.now(
   }
 }
 
+async function hordeSubmit(body) {
+  let res;
+  try {
+    res = await fetch(`${HORDE_API}/generate/async`, { method: 'POST', headers: { ...hordeHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch {
+    throw new Error('AI Horde nicht erreichbar. Bist du online?');
+  }
+  return hordeJson(res, 'hat den Auftrag abgelehnt');
+}
+
+// Abschicken und warten. Verfällt der Auftrag nach 20 Minuten in der Warteschlange,
+// wird er automatisch neu eingereiht (bis zu 3-mal).
+const MAX_RESUBMITS = 3;
+export async function hordeRun(body, { onStatus = () => {}, target = null, existingId = null, startedAt = Date.now(), resubmits = 0 } = {}) {
+  let id = existingId;
+  let since = startedAt;
+  for (let round = resubmits; ; round++) {
+    if (!id) {
+      ({ id } = await hordeSubmit(body));
+      since = Date.now();
+      activeIds.add(id);
+      if (target) addPending({ id, target, body, submittedAt: since, resubmits: round });
+    }
+    try {
+      return await hordeWait(id, { onStatus, startedAt: since });
+    } catch (e) {
+      if (!e.expired || round >= MAX_RESUBMITS) throw e;
+      onStatus(`Nach 20 Min. Warteschlange von AI Horde gelöscht – wird neu eingereiht (${round + 1}/${MAX_RESUBMITS})…`);
+      id = null;
+    }
+  }
+}
+
 const horde = {
   label: 'AI Horde (kostenlos, Freiwilligen-Netzwerk)',
   available: () => true,
   async generate({ prompt, negative, width, height, model, onStatus = () => {}, target = null }) {
     // Große Bilder nur, wenn das Konto genug Kudos hat – sonst kostenlose Größe.
     let free = (await hordeKudos()) < 50;
-    const fast = isFast(model || '');
+    const models = hordeModelList(model);
+    const tune = hordeTuning(models);
+    const fast = models.length > 0 && models.every(isFast);
+    let upscale = true; // kleines Gratis-Bild per Hochskalierer nachschärfen
     const body = (isFree) => ({
-      prompt: negative ? `${prompt} ### ${negative}` : prompt,
-      params: { sampler_name: 'k_euler_a', cfg_scale: fast ? 2 : 7, steps: fast ? 8 : (isFree ? 24 : 28), karras: true, n: 1, ...hordeSize(width, height, model, { free: isFree }) },
-      models: model ? [model] : [],
+      prompt: `${tune.prefix}${prompt} ### ${[negative, tune.negative].filter(Boolean).join(', ')}`,
+      params: {
+        sampler_name: 'k_euler_a', cfg_scale: fast ? 2 : (tune.xl ? 6 : 7), steps: fast ? 8 : (isFree ? 24 : 28), karras: true, n: 1,
+        ...hordeSize(width, height, tune.xl ? 'xl' : (models[0] || ''), { free: isFree }),
+        ...(isFree && upscale ? { post_processing: [tune.upscaler] } : {}),
+      },
+      models,
       nsfw: false,
       censor_nsfw: true,
       replacement_filter: true,
@@ -259,28 +322,28 @@ const horde = {
       r2: true,
     });
     onStatus('Auftrag wird an AI Horde geschickt…');
-    const submit = async (isFree) => {
-      let res;
+    let accepted = null;
+    let id = null;
+    for (let attempt = 0; ; attempt++) {
+      const candidate = body(free);
       try {
-        res = await fetch(`${HORDE_API}/generate/async`, { method: 'POST', headers: { ...hordeHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify(body(isFree)) });
-      } catch {
-        throw new Error('AI Horde nicht erreichbar. Bist du online?');
+        ({ id } = await hordeSubmit(candidate));
+        accepted = candidate;
+        break;
+      } catch (e) {
+        if (attempt > 2) throw e;
+        if (e.rc === 'KudosUpfront' && !free) {
+          free = true; // Kudos reichen doch nicht → kostenlose Größe
+          kudosCache = { ...kudosCache, at: Date.now(), kudos: 0 }; // für die nächsten Minuten merken
+        } else if (upscale && free && (e.rc === 'KudosUpfront' || /post.?process|upscal/i.test(e.message))) {
+          upscale = false; // Hochskalieren gerade nicht kostenlos → ohne
+        } else throw e;
       }
-      return hordeJson(res, 'hat den Auftrag abgelehnt');
-    };
-    let id;
-    try {
-      ({ id } = await submit(free));
-    } catch (e) {
-      if (e.rc !== 'KudosUpfront' || free) throw e;
-      free = true; // Kudos reichen doch nicht → kostenlose Größe
-      kudosCache = { ...kudosCache, at: Date.now(), kudos: 0 }; // für die nächsten Minuten merken
-      ({ id } = await submit(true));
     }
     const startedAt = Date.now();
     activeIds.add(id);
-    if (target) addPending({ id, target, submittedAt: startedAt });
-    return hordeWait(id, { onStatus, startedAt });
+    if (target) addPending({ id, target, body: accepted, submittedAt: startedAt, resubmits: 0 });
+    return hordeRun(accepted, { onStatus, target, existingId: id, startedAt });
   },
 };
 

@@ -65,3 +65,13 @@ export function normalizeUniverse(data) {
 }
 
 export const parseUniverseAnswer = (text) => normalizeUniverse(extractJson(text));
+
+// Antwort der Stilanalyse: „STYLE: …“ und „AVOID: …“ (tolerant: auch nur eine Zeile ohne Präfix)
+export function parseStyleAnswer(text) {
+  const clean = String(text || '').replace(/```\w*/g, '').replace(/[*_"„“]/g, '').trim();
+  if (!clean) throw new Error('Bitte zuerst die Antwort der KI einfügen.');
+  const grab = (key) => (clean.match(new RegExp(`${key}\\s*:\\s*([^\\n]+)`, 'i')) || [])[1]?.trim() || '';
+  const description = grab('STYLE') || clean.split('\n').find((l) => !/^\s*AVOID\s*:/i.test(l))?.trim() || '';
+  if (!description) throw new Error('In der Antwort wurde keine Stilbeschreibung gefunden.');
+  return { description: description.replace(/[.\s]+$/, ''), avoid: grab('AVOID').replace(/[.\s]+$/, '') };
+}

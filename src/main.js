@@ -4,11 +4,11 @@ import * as store from './store.js';
 import * as gen from './generate.js';
 import * as ai from './ai.js';
 import { STYLES, COLOR_MODES, LAYOUTS, SHOTS, defaultLayout } from './presets.js';
-import { providerInfo, hordeModels } from './imageProviders.js';
+import { providerInfo, hordeModels, HORDE_AUTO_MODELS, isAnimeModel } from './imageProviders.js';
 import { pageSvg, coverSvg, chapterTitleSvg } from './compose.js';
 import { hrefResolver, svgToPngBlob, downscale, download } from './render.js';
 import { exportPdf, pageNumber } from './export.js';
-import { parsePlanAnswer, parseUniverseAnswer, normalizeUniverse } from './plan.js';
+import { parsePlanAnswer, parseUniverseAnswer, normalizeUniverse, parseStyleAnswer } from './plan.js';
 import { castList, renameInPanels, VARIANT_PRESETS } from './cast.js';
 import { keepAlive, backgroundStatus, notify, registerServiceWorker } from './background.js';
 import { initLightbox } from './lightbox.js';
@@ -322,10 +322,24 @@ function styleRefCard() {
       ref.images.length ? el('button', { class: 'secondary', onclick: (e) => describeStyleRef(e.target) }, '✨ Stil beschreiben lassen') : el('span', { class: 'hint small' }, 'Erst ein Bild hinzufügen (+ Bild).'),
     ),
     field('Stilbeschreibung (Englisch, für die Bild-KI) – kannst du auch selbst schreiben oder anpassen', el('textarea', { value: ref.description, placeholder: 'z. B. thick brush ink lines, heavy black shadows, coarse dot screentones, angular faces, small sharp eyes, gritty detailed backgrounds', onchange: (e) => guarded(null, () => setRef((r) => { r.description = e.target.value.trim(); }, false)) })),
+    el('div', { style: 'margin-top:10px' }, field('Vermeiden (Englisch) – Looks, die nicht zum Vorbild passen', el('input', { value: ref.avoid || '', placeholder: 'z. B. watercolor, painterly, blurry, sketchy', onchange: (e) => guarded(null, () => setRef((r) => { r.avoid = e.target.value.trim(); }, false)) }))),
     el('label', { class: 'pick', style: 'margin-top:10px' },
       el('input', { type: 'checkbox', checked: ref.enabled !== false, onchange: (e) => guarded(null, () => setRef((r) => { r.enabled = e.target.checked; }, false)) }),
-      el('span', {}, 'Stil-Vorbild beim Zeichnen verwenden'),
+      el('span', {}, 'Stil-Vorbild beim Zeichnen verwenden – ersetzt dann die Auswahl bei „Zeichenstil“'),
     ),
+    modelHint(),
+  );
+}
+
+// Passt das AI-Horde-Modell zu einem modernen Anime-Look?
+function modelHint() {
+  const p = state.project;
+  if (p.imageProvider !== 'horde' || !p.hordeModel || HORDE_AUTO_MODELS.includes(p.hordeModel)) return null;
+  const weak = p.hordeModel === '*' || !isAnimeModel(p.hordeModel) || !/xl|illustrious|noob|pony/i.test(p.hordeModel);
+  if (!weak) return null;
+  return el('div', { class: 'card tip', style: 'margin-top:12px' },
+    el('p', { style: 'margin:0 0 8px' }, `Eingestelltes Modell: „${p.hordeModel === '*' ? 'irgendein Modell' : p.hordeModel}“. Das ist ein älteres oder allgemeines Modell und trifft moderne Anime-Stile (klarer Strich, Cel-Shading, satte Farben) meist nicht.`),
+    el('button', { class: 'primary', onclick: () => guarded(null, () => mutate((pp) => { pp.hordeModel = ''; })) }, 'Auf „Automatisch – Anime XL“ umstellen'),
   );
 }
 
@@ -337,14 +351,14 @@ async function describeStyleRef(btn) {
       title: 'Zeichenstil beschreiben',
       intro: 'Die KI beschreibt nur den Zeichenstil des Bildes, nicht die Figuren oder das Motiv.',
       busy: 'Die KI schaut sich den Zeichenstil an…',
-      api: async () => cleanAnswer(await ai.describeStyle(state.project, (await Promise.all(ref.images.map(store.getImage))).filter(Boolean))),
+      api: async () => parseStyleAnswer(await ai.describeStyle(state.project, (await Promise.all(ref.images.map(store.getImage))).filter(Boolean))),
       manualPrompt: () => ai.manualStylePrompt(state.project),
       attachHint: 'Hänge im Chat das Stil-Vorbild an (📎 bzw. +).',
-      validate: cleanAnswer,
+      validate: parseStyleAnswer,
       answerLabel: 'Übernehmen',
     });
     if (!description) return;
-    await mutate((pp) => { pp.styleRef = { ...pp.styleRef, description, enabled: true }; });
+    await mutate((pp) => { pp.styleRef = { ...pp.styleRef, description: description.description, avoid: description.avoid, enabled: true }; });
     toast('Stil übernommen – er geht jetzt bei jedem Bild mit', 'done');
   });
 }
@@ -367,17 +381,19 @@ function hordeKeyField() {
 function hordeCard() {
   const p = state.project;
   const sel = el('select', { onchange: (e) => guarded(null, () => mutate((pp) => { pp.hordeModel = e.target.value; }, { rerender: false })) },
-    el('option', { value: '' }, 'Automatisch – irgendein freies Modell (am schnellsten)'),
-    p.hordeModel ? el('option', { value: p.hordeModel, selected: true }, p.hordeModel) : null);
+    el('option', { value: '' }, 'Automatisch – Anime XL (empfohlen)'),
+    el('option', { value: '*', selected: p.hordeModel === '*' }, 'Irgendein Modell (am schnellsten, Stil zufällig)'),
+    p.hordeModel && p.hordeModel !== '*' ? el('option', { value: p.hordeModel, selected: true }, p.hordeModel) : null);
   const info = el('p', { class: 'hint small' }, 'Lade die Liste, um die Modelle zu sehen, die gerade laufen.');
   const fill = (models) => {
     const opt = (m) => el('option', { value: m.name, selected: m.name === p.hordeModel }, `${m.name} – ${m.workers} Server${m.eta ? `, ~${m.eta < 90 ? `${m.eta} s` : `${Math.round(m.eta / 60)} Min.`}` : ''}`);
     const anime = models.filter((m) => m.anime), rest = models.filter((m) => !m.anime);
     sel.replaceChildren(
-      el('option', { value: '' }, 'Automatisch – irgendein freies Modell (am schnellsten)'),
+      el('option', { value: '' }, 'Automatisch – Anime XL (empfohlen)'),
+      el('option', { value: '*', selected: p.hordeModel === '*' }, 'Irgendein Modell (am schnellsten, Stil zufällig)'),
       anime.length ? el('optgroup', { label: 'Anime & Manga' }, anime.map(opt)) : null,
       el('optgroup', { label: 'Andere' }, rest.map(opt)),
-      p.hordeModel && !models.some((m) => m.name === p.hordeModel) ? el('option', { value: p.hordeModel, selected: true }, `${p.hordeModel} (gerade offline)`) : null,
+      p.hordeModel && p.hordeModel !== '*' && !models.some((m) => m.name === p.hordeModel) ? el('option', { value: p.hordeModel, selected: true }, `${p.hordeModel} (gerade offline)`) : null,
     );
     info.textContent = `${models.length} Modelle online, davon ${anime.length} für Anime/Manga. Mehr Server = kürzere Wartezeit.`;
   };
@@ -385,7 +401,7 @@ function hordeCard() {
   if (hordeModelCache) fill(hordeModelCache); else setTimeout(() => load(null), 0);
   return el('div', { class: 'card' },
     el('h2', { style: 'margin-top:0' }, 'AI Horde – Modell'),
-    el('p', { class: 'hint' }, 'AI Horde ist kostenlos: Freiwillige stellen ihre Grafikkarten zur Verfügung. Du stehst in einer Warteschlange, ein Bild dauert je nach Andrang ein paar Sekunden bis wenige Minuten. Für Manga eignen sich die Modelle unter „Anime & Manga“. Am schnellsten geht „Automatisch“ oder ein Modell mit vielen Servern. Ohne Kudos (Punkte) zeichnet AI Horde kostenlos bis etwa 576×576 Pixel; die App hält sich automatisch daran.'),
+    el('p', { class: 'hint' }, 'AI Horde ist kostenlos: Freiwillige stellen ihre Grafikkarten zur Verfügung. Du stehst in einer Warteschlange, ein Bild dauert je nach Andrang ein paar Sekunden bis wenige Minuten. Für Manga eignen sich die Modelle unter „Anime & Manga“. „Automatisch – Anime XL“ nimmt moderne Anime-Modelle (Hassaku XL, Nova Anime XL, Animagine XL) – beste Qualität für Manga. „Irgendein Modell“ ist schneller, aber der Stil ist dann Zufall. Ohne Kudos (Punkte) zeichnet AI Horde kostenlos bis etwa 576×576 Pixel; die App hält sich automatisch daran.'),
     el('div', { class: 'row' }, el('div', { style: 'flex:1' }, sel), el('button', { class: 'secondary', onclick: (e) => load(e.target) }, '🔄 Liste neu laden')),
     info,
     hordeKeyField(),

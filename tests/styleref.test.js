@@ -15,3 +15,22 @@ describe('Stil-Vorbild', () => {
     expect(styleLine(project(undefined))).toBe('');
   });
 });
+
+describe('Stil-Vorbild ersetzt die Stil-Voreinstellung', () => {
+  it('lässt die Shōnen-Beschreibung weg, wenn ein Vorbild aktiv ist', () => {
+    const p = { style: 'shonen', colorMode: 'color', characters: [], styleRef: { description: 'modern anime key visual, clean lineart', avoid: 'watercolor', enabled: true } };
+    const prompt = buildPrompt(p, 'Aiko runs', [], null);
+    expect(prompt).not.toContain('speed lines');
+    expect(prompt).toContain('full color');
+    p.styleRef.enabled = false;
+    expect(buildPrompt(p, 'Aiko runs', [], null)).toContain('speed lines');
+  });
+});
+
+describe('parseStyleAnswer', () => {
+  it('liest STYLE und AVOID', async () => {
+    const { parseStyleAnswer } = await import('../src/plan.js');
+    expect(parseStyleAnswer('STYLE: clean lineart, cel shading\nAVOID: watercolor, blurry')).toEqual({ description: 'clean lineart, cel shading', avoid: 'watercolor, blurry' });
+    expect(parseStyleAnswer('thin pastel lines')).toEqual({ description: 'thin pastel lines', avoid: '' });
+  });
+});

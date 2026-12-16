@@ -40,3 +40,17 @@ describe('Modellfilter', () => {
     expect(isAdultModel('Animagine XL')).toBe(false);
   });
 });
+
+describe('Modell-Feinschliff', () => {
+  it('nimmt bei „Automatisch“ moderne Anime-XL-Modelle mit Qualitäts-Tags', async () => {
+    const { hordeModelList, hordeTuning, HORDE_AUTO_MODELS } = await import('../src/imageProviders.js');
+    expect(hordeModelList('')).toEqual(HORDE_AUTO_MODELS);
+    expect(hordeModelList('*')).toEqual([]);
+    const t = hordeTuning(hordeModelList(''));
+    expect(t.xl).toBe(true);
+    expect(t.prefix).toContain('masterpiece');
+    expect(t.upscaler).toBe('RealESRGAN_x4plus_anime_6B');
+    expect(hordeTuning([]).prefix).toBe('');
+    expect(hordeTuning(['Deliberate']).upscaler).toBe('RealESRGAN_x2plus');
+  });
+});

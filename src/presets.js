@@ -39,18 +39,22 @@ export const COLOR_MODES = {
   bw: {
     label: 'Schwarz-Weiß mit Rasterfolie',
     prompt: 'black and white manga page art, pure ink lineart, screentone halftone shading, high contrast, monochrome, no color',
+    short: 'black and white, monochrome',
   },
   grayscale: {
     label: 'Graustufen (getuscht)',
     prompt: 'grayscale manga art, ink wash shading, soft gray gradients, monochrome, no color',
+    short: 'grayscale, monochrome',
   },
   color: {
     label: 'Farbig',
     prompt: 'full color manga illustration, vibrant cel shading, rich harmonious colors',
+    short: 'full color',
   },
   watercolor: {
     label: 'Aquarell-Farbe',
     prompt: 'full color manga illustration painted with soft watercolor, gentle color bleeding, paper texture',
+    short: 'watercolor colors',
   },
 };
 

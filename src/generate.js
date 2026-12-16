@@ -1,7 +1,7 @@
 // Generierungs-Pipeline. Alle Funktionen melden Fortschritt über progress({done,total,message}).
 import { STYLES, COLOR_MODES, PAGE, panelRects, defaultLayout } from './presets.js';
 import { updateProject, loadProject, saveImage, getImage, deleteImage, findChapter, newId, loadSettings } from './store.js';
-import { getProvider, orphanedHordeJobs, hordeWait } from './imageProviders.js';
+import { getProvider, orphanedHordeJobs, hordeWait, hordeRun } from './imageProviders.js';
 import * as ai from './ai.js';
 import { normalizePages } from './plan.js';
 import { resolveCast, styleExampleIds } from './cast.js';
@@ -13,7 +13,8 @@ const noop = () => {};
 const NO_TEXT = 'no text, no letters, no speech bubbles, no captions, no watermark, no signature, no panel borders';
 
 function negativePrompt(project) {
-  const base = 'text, letters, speech bubble, watermark, signature, logo, lowres, blurry, bad anatomy, extra fingers, deformed hands';
+  const avoid = styleRefOn(project) && project.styleRef.description?.trim() ? project.styleRef.avoid?.trim() : '';
+  const base = `text, letters, speech bubble, watermark, signature, logo, lowres, blurry, bad anatomy, extra fingers, deformed hands${avoid ? `, ${avoid}` : ''}`;
   return project.colorMode === 'bw' || project.colorMode === 'grayscale' ? `${base}, color, colorful` : base;
 }
 
@@ -24,13 +25,19 @@ export function styleLine(project) {
   return d ? `Art style: ${d}. ` : '';
 }
 
+// Mit Stil-Vorbild ersetzt dessen Beschreibung die Stil-Voreinstellung (sonst widersprechen sie sich).
+function stylePrefix(project) {
+  const line = styleLine(project);
+  return line ? `${line}${COLOR_MODES[project.colorMode].short}. ` : `${STYLES[project.style].prompt}, ${COLOR_MODES[project.colorMode].prompt}. `;
+}
+
 export function buildPrompt(project, description, characterNames, shot) {
   const cast = resolveCast(project, characterNames);
   const charText = cast.length
     ? ' Character designs (keep consistent): ' + cast.map((e) => `${e.key}: ${e.appearance}`).join(' | ')
     : '';
   const world = project.universe?.name ? ` Setting: the world of ${project.universe.name}${project.universe.notes ? ` (${project.universe.notes})` : ''}.` : '';
-  return `${styleLine(project)}${STYLES[project.style].prompt}, ${COLOR_MODES[project.colorMode].prompt}. ${shot ? `Camera: ${shot} shot. ` : ''}${description}.${charText}${world} ${NO_TEXT}.`;
+  return `${stylePrefix(project)}${shot ? `Camera: ${shot} shot. ` : ''}${description}.${charText}${world} ${NO_TEXT}.`;
 }
 
 async function referenceImages(project, characterNames) {
@@ -198,7 +205,7 @@ export async function generateCharacterImage(projectId, characterId, variantId =
   const [entry] = resolveCast(project, [v ? `${c.name} (${v.label})` : c.name]);
   if (!entry?.appearance?.trim()) throw new Error('Bitte zuerst eine Beschreibung (Design-Datenblatt) eintragen oder erzeugen lassen.');
   progress({ message: 'Charakterbild wird gezeichnet…' });
-  const prompt = `${styleLine(project)}${STYLES[project.style].prompt}, ${COLOR_MODES[project.colorMode].prompt}. Character reference sheet of ${entry.key}: ${entry.appearance}. Full body, standing, front view, neutral expression, plain light background, single character only.${project.universe?.name ? ` Character from the world of ${project.universe.name}.` : ''} ${NO_TEXT}.`;
+  const prompt = `${stylePrefix(project)}Character reference sheet of ${entry.key}: ${entry.appearance}. Full body, standing, front view, neutral expression, plain light background, single character only.${project.universe?.name ? ` Character from the world of ${project.universe.name}.` : ''} ${NO_TEXT}.`;
   // Versionen bekommen die Bilder des Grundcharakters als Referenz → gleiches Gesicht/Farben
   const provider = getProvider(project.imageProvider);
   // Stil-Vorbilder: Beispielbilder der anderen Charaktere → gleicher Zeichenstil im ganzen Band
@@ -264,7 +271,10 @@ export async function resumeOrphanedJobs(progress = noop) {
   progress({ total: jobs.length, done: 0, message: `${jobs.length} offene(r) Auftrag/Aufträge werden abgeholt…` });
   await Promise.all(jobs.map(async (job) => {
     try {
-      const blob = await hordeWait(job.id, { startedAt: job.submittedAt, onStatus: (msg) => progress({ message: msg }) });
+      const onStatus = (msg) => progress({ message: msg });
+      const blob = job.body
+        ? await hordeRun(job.body, { onStatus, target: job.target, existingId: job.id, startedAt: job.submittedAt, resubmits: job.resubmits || 0 })
+        : await hordeWait(job.id, { startedAt: job.submittedAt, onStatus });
       await applyImage(job.target, await saveImage(blob));
     } catch (e) {
       failures.push(e.message);
