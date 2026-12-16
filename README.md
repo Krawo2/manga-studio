@@ -4,14 +4,16 @@ Web-App zum Erstellen von Manga. Du stellst Charaktere mit Beispielbildern vor u
 
 Sie läuft komplett im Browser und wird über GitHub Pages veröffentlicht. Es gibt keinen eigenen Server.
 
+**Komplett kostenlos nutzbar:** Text-KI über einen kostenlosen Google-Gemini-Schlüssel (oder per Kopieren mit einem beliebigen KI-Chat), Bilder über AI Horde. Keine Kreditkarte, kein Guthaben.
+
 ## Funktionen
 
-- **Charaktere** mit Beispielbildern. Claude erstellt daraus ein visuelles Design-Datenblatt, das jedem Panel mitgegeben wird. Der OpenAI-Generator nutzt die Bilder zusätzlich direkt als Referenz.
+- **Charaktere** mit Beispielbildern. Die Text-KI erstellt daraus ein visuelles Design-Datenblatt, das jedem Panel mitgegeben wird. Der OpenAI-Generator nutzt die Bilder zusätzlich direkt als Referenz.
 - **Bild aus Beschreibung**: Zu jeder Figur zeichnet die Bild-KI ein Referenzblatt aus dem Design-Datenblatt, auch ganz ohne Beispielbild.
 - **Einheitlicher Zeichenstil**: Neue KI-Bilder nehmen sich ein Beispiel an den Beispielbildern der anderen Charaktere (Strich, Schattierung, Proportionen). Hochgeladene Bilder haben Vorrang; abschaltbar unter „Einstellungen & Stil“. Wirkt mit dem OpenAI-Bildgenerator.
-- **Versionen einer Figur**: z. B. als Kind, Erwachsene:r, Alt, weibliche oder männliche Version. Claude beschreibt die Version passend zur Grundfigur. In den Panels wählst du sie als „Name (Version)“ aus.
-- **Universum erkennen**: Spielt die Story in einer bekannten Welt (z. B. Undertale), erkennt Claude das, übernimmt Hinweise zum Look und legt auf Wunsch die bekannten Figuren als Charaktere an.
-- **Story von Hand**: Claude teilt sie in Seiten (1–6 Panels), Kameraeinstellungen und Dialoge auf. Alles bleibt editierbar, auch Layouts (13 Vorlagen), Sprechblasenarten und die Reihenfolge. Jedes Panel kann einzeln neu gezeichnet werden.
+- **Versionen einer Figur**: z. B. als Kind, Erwachsene:r, Alt, weibliche oder männliche Version. Die KI beschreibt die Version passend zur Grundfigur. In den Panels wählst du sie als „Name (Version)“ aus.
+- **Universum erkennen**: Spielt die Story in einer bekannten Welt (z. B. Undertale), erkennt die KI das, übernimmt Hinweise zum Look und legt auf Wunsch die bekannten Figuren als Charaktere an.
+- **Story von Hand**: Die KI teilt sie in Seiten (1–6 Panels), Kameraeinstellungen und Dialoge auf. Alles bleibt editierbar, auch Layouts (13 Vorlagen), Sprechblasenarten und die Reihenfolge. Jedes Panel kann einzeln neu gezeichnet werden.
 - **Zeichenstile**: Shōnen, Shōjo, Seinen, Gekiga, Chibi, Retro, Bleistift, Webtoon. **Kolorierung**: Schwarz-Weiß mit Rasterfolie, Graustufen, Farbe, Aquarell. **Leserichtung**: japanisch oder westlich.
 - **Cover**: Frontcover, Farbseite/Coverpage, Rückseite mit Klappentext und ein Titelbild pro Kapitel.
 - **Export**: einzelne Seiten als PNG oder der ganze Band als PDF (B5). **Sicherung**: das Projekt inklusive Bilder als JSON-Datei, auch zum Übertragen auf ein anderes Gerät.
@@ -33,23 +35,26 @@ AI Horde kann keine Vorlagenbilder verarbeiten; die Figuren werden nach ihrem De
 ## Daten und Schlüssel
 
 - Projekte und Bilder liegen in **IndexedDB im Browser**. Mach regelmäßig unter „Export & Sicherung“ eine Sicherung.
-- API-Schlüssel trägst du in der App unter „API-Schlüssel“ ein. Sie bleiben in diesem Browser (localStorage) und gehen nur direkt an api.anthropic.com bzw. api.openai.com.
+- API-Schlüssel trägst du in der App unter „API-Schlüssel“ ein. Sie bleiben in diesem Browser (localStorage) und gehen nur direkt an den jeweiligen Anbieter (Google, AI Horde, Anthropic, OpenAI).
 
 | Dienst | Wofür | Schlüssel |
 |---|---|---|
-| Claude | Story-Planung, Charakteranalyse, Cover-Motive | **optional** – ohne Schlüssel über dein claude.ai-Konto (siehe unten); mit Schlüssel automatisch (`claude-opus-5-5`) |
+| Google Gemini | Story-Planung, Charakteranalyse, Versionen, Universum, Cover-Motive | **kostenlos** auf aistudio.google.com/apikey, ohne Kreditkarte (Tageslimit) |
+| KI-Chat zum Kopieren | wie Gemini, ganz ohne Schlüssel | ChatGPT, Gemini, Claude … im Browser |
+| AI Horde | Panels zeichnen | **kostenlos** auf aihorde.net/register |
+| Claude (optional) | wie Gemini, automatisch | kostenpflichtig; wird nur genutzt, wenn kein Gemini-Schlüssel eingetragen ist |
 | OpenAI Bild-API | Panels zeichnen, mit Charakter-Referenzbildern | platform.openai.com |
 | Stable Diffusion lokal (optional) | Panels zeichnen, kostenlos auf eigener Grafikkarte | WebUI mit `--api --cors-allow-origins=<Seitenadresse>` |
 | Platzhalter | Testen ohne Schlüssel | – |
 
-### Claude ohne API-Schlüssel
+### Ohne Text-KI-Schlüssel
 
-Ohne Claude-Schlüssel öffnet die App bei jedem KI-Schritt einen Dialog:
+Ohne Gemini- oder Claude-Schlüssel öffnet die App bei jedem KI-Schritt einen Dialog:
 1. **Prompt kopieren**
-2. In einem neuen Chat auf claude.ai oder in der Claude-App einfügen. Für die Charakteranalyse hängst du dort die Beispielbilder an.
-3. Claudes Antwort kopieren und in der App einfügen.
+2. In einem neuen Chat bei einer KI deiner Wahl einfügen (ChatGPT, Gemini, Claude …). Für die Charakteranalyse hängst du dort die Beispielbilder an.
+3. Die Antwort kopieren und in der App einfügen.
 
-Bei der Seitenplanung antwortet Claude mit JSON. Die App liest es tolerant ein, Text drumherum und Kommas am Ende sind kein Problem.
+Bei der Seitenplanung antwortet die KI mit JSON. Die App liest es tolerant ein, Text drumherum und Kommas am Ende sind kein Problem.
 
 ## Als App aufs Handy
 
@@ -76,7 +81,7 @@ Jeder Push auf `main` baut die App und veröffentlicht sie über `.github/workfl
 
 ```
 src/main.js            Oberfläche
-src/claude.js          Claude: Charakteranalyse, Versionen, Universum, Kapitelplanung (JSON-Schema), Cover-Motive
+src/claude.js          Text-KI (Gemini oder Claude): Charakteranalyse, Versionen, Universum, Kapitelplanung (JSON-Schema), Cover-Motive
 src/cast.js            Figuren und ihre Versionen (Namen, Referenzbilder)
 src/background.js      Hintergrund-Modus fürs Handy, Benachrichtigungen
 src/imageProviders.js  Bildgeneratoren (Platzhalter, AI Horde, OpenAI, Stable Diffusion)

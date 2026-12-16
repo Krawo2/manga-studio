@@ -84,7 +84,7 @@ async function runTask(label, fn) {
 }
 
 
-// --- Ohne Claude-Schlüssel: Prompt kopieren → in claude.ai einfügen → Antwort zurück
+// --- Ohne Schlüssel: Prompt kopieren → in einen KI-Chat einfügen → Antwort zurück
 async function copyText(text, fallbackArea) {
   try {
     await navigator.clipboard.writeText(text);
@@ -97,11 +97,13 @@ async function copyText(text, fallbackArea) {
   }
 }
 
+const chatLink = (href, text) => el('a', { href, target: '_blank', rel: 'noopener' }, text);
+
 // Öffnet den Kopier-Dialog. Liefert das (geprüfte) Ergebnis oder null bei Abbruch.
 function chatBridge({ title, intro, prompt, attachHint, answerLabel, validate = (t) => t.trim() }) {
   return new Promise((resolve) => {
     const fallback = el('textarea', { class: 'prompt-copy', readonly: true, hidden: true });
-    const answer = el('textarea', { class: 'answer', placeholder: 'Claudes Antwort hier einfügen …' });
+    const answer = el('textarea', { class: 'answer', placeholder: 'Antwort der KI hier einfügen …' });
     const error = el('p', { class: 'dialog-error', hidden: true });
     const copied = el('span', { class: 'copied' });
     const dlg = el('dialog', { class: 'bridge' },
@@ -111,8 +113,8 @@ function chatBridge({ title, intro, prompt, attachHint, answerLabel, validate = 
         el('li', {},
           el('button', { class: 'primary', onclick: async () => { copied.textContent = (await copyText(prompt, fallback)) ? '✓ kopiert' : 'Bitte den Text unten markieren und kopieren'; } }, '📋 Prompt kopieren'),
           ' ', copied, fallback),
-        el('li', {}, 'In einem neuen Chat auf ', el('a', { href: 'https://claude.ai/new', target: '_blank', rel: 'noopener' }, 'claude.ai'), ' (oder in der Claude-App) einfügen und absenden.', attachHint ? el('strong', { class: 'attach' }, ` ${attachHint}`) : null),
-        el('li', {}, 'Claudes komplette Antwort kopieren (Kopieren-Symbol unter der Antwort) und hier einfügen:', answer),
+        el('li', {}, 'In einem neuen Chat bei einer KI deiner Wahl einfügen und absenden – kostenlos z. B. ', chatLink('https://chatgpt.com/', 'ChatGPT'), ', ', chatLink('https://gemini.google.com/app', 'Gemini'), ' oder ', chatLink('https://claude.ai/new', 'Claude'), '.', attachHint ? el('strong', { class: 'attach' }, ` ${attachHint}`) : null),
+        el('li', {}, 'Die komplette Antwort kopieren (Kopieren-Symbol unter der Antwort) und hier einfügen:', answer),
       ),
       error,
       el('div', { class: 'row end' },
@@ -120,7 +122,7 @@ function chatBridge({ title, intro, prompt, attachHint, answerLabel, validate = 
         el('button', { class: 'primary', onclick: () => {
           try {
             const result = validate(answer.value);
-            if (!result || (typeof result === 'string' && !result.trim())) throw new Error('Bitte zuerst Claudes Antwort einfügen.');
+            if (!result || (typeof result === 'string' && !result.trim())) throw new Error('Bitte zuerst die Antwort der KI einfügen.');
             dlg.close();
             resolve(result);
           } catch (e) {
@@ -140,7 +142,7 @@ function chatBridge({ title, intro, prompt, attachHint, answerLabel, validate = 
 // Claude fragen: mit Schlüssel automatisch, sonst über den Kopier-Dialog.
 async function askClaude({ title, intro, busy, api, manualPrompt, validate = cleanAnswer, answerLabel, attachHint }) {
   if (claude.isConfigured()) {
-    const t = el('div', { class: 'job running' }, el('strong', {}, title), el('div', {}, busy || 'Claude denkt nach…'), el('div', { class: 'bar' }, el('div', { class: 'indet' })));
+    const t = el('div', { class: 'job running' }, el('strong', {}, title), el('div', {}, busy || `${claude.providerName()} denkt nach…`), el('div', { class: 'bar' }, el('div', { class: 'indet' })));
     $('#jobs').append(t);
     try { return await api(); } finally { t.remove(); }
   }
@@ -200,7 +202,7 @@ function renderNav() {
 function renderStatus() {
   const prov = state.project ? providerInfo()[state.project.imageProvider] : null;
   $('#status').replaceChildren(
-    claude.isConfigured() ? 'Claude ✓ (Schlüssel)' : 'Claude über claude.ai (Kopieren)',
+    claude.isConfigured() ? `Text: ${claude.providerName()} ✓` : 'Text: KI-Chat (Kopieren)',
     prov ? ' · ' : '',
     prov ? (prov.available ? `Bilder: ${prov.label.split('(')[0]}` : el('a', { class: 'warn', onclick: () => { state.view = 'keys'; render(); } }, 'Bildgenerator nicht eingerichtet')) : '',
   );
@@ -215,7 +217,7 @@ function render() {
     return main.replaceChildren(el('div', { class: 'card' },
       el('h1', {}, 'Willkommen bei Manga Studio'),
       el('p', {}, 'Lege oben mit „+ Neues Projekt“ deinen ersten Manga an – oder lade eine Sicherung.'),
-      el('p', { class: 'hint' }, 'Claude nutzt du ohne Schlüssel einfach über dein claude.ai-Konto (Prompt kopieren, Antwort einfügen). Für echte Bilder trägst du unter „API-Schlüssel“ deinen OpenAI-Schlüssel ein – ohne ihn gibt es Platzhalter-Skizzen.'),
+      el('p', { class: 'hint' }, 'Alles geht kostenlos: Texte (Seiten planen, Figuren beschreiben) automatisch mit einem kostenlosen Gemini-Schlüssel oder über einen beliebigen KI-Chat zum Kopieren; Bilder mit AI Horde. Die Schlüssel trägst du unter „API-Schlüssel“ ein.'),
       el('button', { class: 'secondary', onclick: () => { state.view = 'keys'; render(); } }, '🔑 API-Schlüssel eintragen'),
     ));
   }
@@ -235,13 +237,24 @@ function viewKeys() {
     el('h1', {}, 'API-Schlüssel'),
     el('p', { class: 'hint' }, 'Die Schlüssel werden nur in diesem Browser gespeichert (localStorage) und direkt an den jeweiligen Anbieter geschickt – nie an GitHub oder einen anderen Server. Auf fremden oder geteilten Geräten solltest du sie nach der Nutzung wieder löschen.'),
     el('div', { class: 'card' },
-      el('h2', { style: 'margin-top:0' }, 'Claude (Story-Planung, Charakteranalyse, Cover-Motive)'),
-      el('p', { class: 'hint' }, 'Optional. Ohne Schlüssel nutzt du Claude über dein normales claude.ai-Konto: Die App gibt dir einen Prompt zum Kopieren, du fügst ihn in einen Chat ein und Claudes Antwort wieder in die App. Mit Schlüssel läuft alles automatisch (kostet API-Guthaben).'),
-      field('Claude-API-Schlüssel (optional, von platform.claude.com → API Keys)', input('anthropicKey', { type: 'password', placeholder: 'sk-ant-…', autocomplete: 'off' })),
+      el('h2', { style: 'margin-top:0' }, 'Text-KI: Google Gemini – kostenlos (empfohlen)'),
+      el('p', { class: 'hint' }, 'Plant die Seiten, beschreibt Figuren (auch aus deinen Beispielbildern), Versionen und Cover-Motive – automatisch, ohne Kopieren. Der Schlüssel ist kostenlos: keine Kreditkarte, kein Guthaben, es kostet nie etwas. Es gibt nur ein Tageslimit; ist es erreicht, geht es am nächsten Tag weiter.'),
+      el('ol', { class: 'steps' },
+        el('li', {}, 'Öffne ', chatLink('https://aistudio.google.com/apikey', 'aistudio.google.com/apikey'), ' und melde dich mit deinem Google-Konto an.'),
+        el('li', {}, 'Tippe auf „API-Schlüssel erstellen“ (Create API key) und kopiere ihn.'),
+        el('li', {}, 'Hier einfügen:'),
+      ),
+      field('Gemini-API-Schlüssel', input('geminiKey', { type: 'password', placeholder: 'AIza…', autocomplete: 'off' })),
+      el('p', { class: 'hint small' }, 'Hinweis: Bei der kostenlosen Stufe darf Google die Eingaben zur Verbesserung seiner Dienste verwenden. Schreib also nichts sehr Privates in deine Story. Ohne Schlüssel funktioniert alles über „Prompt kopieren“ mit einem KI-Chat deiner Wahl.'),
+    ),
+    el('div', { class: 'card' },
+      el('h2', { style: 'margin-top:0' }, 'Text-KI: Claude (optional, kostenpflichtig)'),
+      el('p', { class: 'hint' }, 'Nur falls du einen Claude-API-Schlüssel hast (kostet API-Guthaben). Ist ein Gemini-Schlüssel eingetragen, wird Gemini verwendet.'),
+      field('Claude-API-Schlüssel (platform.claude.com → API Keys)', input('anthropicKey', { type: 'password', placeholder: 'sk-ant-…', autocomplete: 'off' })),
     ),
     el('div', { class: 'card' },
       el('h2', { style: 'margin-top:0' }, 'Bildgenerator'),
-      el('p', { class: 'hint' }, 'Claude kann Bilder verstehen, aber nicht zeichnen. Deshalb brauchst du für echte Panels einen Bildgenerator. Welcher genutzt wird, stellst du pro Projekt unter „Einstellungen & Stil“ ein.'),
+      el('p', { class: 'hint' }, 'Text-KIs können Bilder verstehen, aber nicht zeichnen. Deshalb brauchst du für echte Panels einen Bildgenerator – kostenlos geht das mit AI Horde. Welcher genutzt wird, stellst du pro Projekt unter „Einstellungen & Stil“ ein.'),
       el('div', { class: 'grid2' },
         field('AI-Horde-Schlüssel (optional, kostenlos auf aihorde.net/register) – ohne Schlüssel anonym', input('hordeKey', { type: 'password', placeholder: 'leer = anonym', autocomplete: 'off' })),
         field('OpenAI-API-Schlüssel (platform.openai.com) – nutzt Charakterbilder als Referenz', input('openaiKey', { type: 'password', placeholder: 'sk-…', autocomplete: 'off' })),
@@ -354,7 +367,7 @@ function universeCard() {
   const setU = (key) => (e) => guarded(null, () => mutate((pp) => { pp.universe = { name: '', notes: '', ...pp.universe, [key]: e.target.value.trim() }; }, { rerender: false }));
   return el('div', { class: 'card' },
     el('h2', { style: 'margin-top:0' }, 'Universum'),
-    el('p', { class: 'hint' }, 'Spielt deine Story in einer bekannten Welt – z. B. Undertale, Pokémon oder Naruto? Claude erkennt das an Namen, Orten und Begriffen, hält sich dann an deren Look und schlägt bekannte Figuren mit Beschreibung vor.'),
+    el('p', { class: 'hint' }, 'Spielt deine Story in einer bekannten Welt – z. B. Undertale, Pokémon oder Naruto? Die KI erkennt das an Namen, Orten und Begriffen, hält sich dann an deren Look und schlägt bekannte Figuren mit Beschreibung vor.'),
     el('div', { class: 'grid2' },
       field('Universum (leer = eigene Welt)', el('input', { value: u.name, placeholder: 'z. B. Undertale', onchange: setU('name') })),
     ),
@@ -369,12 +382,12 @@ async function detectUniverse(btn) {
   await guarded(btn, async () => {
     const p = state.project;
     if (!p.chapters.some((c) => c.story?.trim()) && !p.worldNotes?.trim()) {
-      throw new Error('Schreib zuerst etwas Story (in einem Kapitel) oder Notizen zur Welt – daran erkennt Claude das Universum.');
+      throw new Error('Schreib zuerst etwas Story (in einem Kapitel) oder Notizen zur Welt – daran erkennt die KI das Universum.');
     }
     const result = await askClaude({
       title: 'Universum erkennen',
-      intro: 'Claude prüft, ob deine Story in einer bekannten Welt spielt.',
-      busy: 'Claude liest deine Story…',
+      intro: 'Die KI prüft, ob deine Story in einer bekannten Welt spielt.',
+      busy: 'Die KI liest deine Story…',
       api: async () => normalizeUniverse(await claude.detectUniverse(p)),
       manualPrompt: () => claude.manualUniversePrompt(p),
       validate: parseUniverseAnswer,
@@ -392,7 +405,7 @@ function universeResultDialog(r) {
   return new Promise((resolve) => {
     const dlg = el('dialog', { class: 'bridge' },
       el('h2', {}, r.universe ? `Erkannt: ${r.universe}` : 'Eigene Welt erkannt'),
-      conf ? el('p', { class: 'hint' }, `Claude ist sich ${conf}.`) : null,
+      conf ? el('p', { class: 'hint' }, `Die KI ist sich ${conf}.`) : null,
       r.summary ? el('p', {}, r.summary) : null,
       field('Hinweise zum Look (werden bei jedem Bild mitgeschickt)', notes),
       picks.length ? el('div', { style: 'margin-top:14px' },
@@ -447,7 +460,7 @@ function viewCharacters() {
   const fileIn = el('input', { type: 'file', accept: 'image/*', multiple: true });
   return [
     el('h1', {}, 'Charaktere'),
-    el('p', { class: 'hint' }, 'Lade pro Figur ein oder mehrere Beispielbilder hoch (Skizze, Referenzfoto, Fanart …). Claude erstellt daraus ein Design-Datenblatt, das bei jedem Panel mitgegeben wird. Beim OpenAI-Bildgenerator werden die Bilder zusätzlich direkt als Referenz genutzt.'),
+    el('p', { class: 'hint' }, 'Lade pro Figur ein oder mehrere Beispielbilder hoch (Skizze, Referenzfoto, Fanart …). Die KI erstellt daraus ein Design-Datenblatt, das bei jedem Panel mitgegeben wird. Beim OpenAI-Bildgenerator werden die Bilder zusätzlich direkt als Referenz genutzt.'),
     styleHint(p),
     el('div', { class: 'card' },
       el('h2', { style: 'margin-top:0' }, 'Neuer Charakter'),
@@ -471,13 +484,13 @@ async function analyze(cid, btn) {
     if (!c.images.length) throw new Error('Bitte zuerst ein Beispielbild hochladen.');
     let appearance;
     if (claude.isConfigured()) {
-      toast('Claude analysiert die Beispielbilder…', 'running');
+      toast(`${claude.providerName()} analysiert die Beispielbilder…`, 'running');
       const blobs = (await Promise.all(c.images.slice(0, 4).map(store.getImage))).filter(Boolean);
       appearance = await claude.analyzeCharacter(state.project, c, blobs);
     } else {
       appearance = await chatBridge({
-        title: `${c.name} mit Claude analysieren`,
-        intro: 'Claude beschreibt das Aussehen so genau, dass die Bild-KI die Figur in jedem Panel gleich zeichnen kann.',
+        title: `${c.name} mit KI analysieren`,
+        intro: 'Die KI beschreibt das Aussehen so genau, dass die Bild-KI die Figur in jedem Panel gleich zeichnen kann.',
         prompt: claude.manualCharacterPrompt(state.project, c),
         attachHint: `Hänge im Chat die Beispielbilder von ${c.name} an (📎 bzw. +).`,
         validate: cleanAnswer,
@@ -519,7 +532,7 @@ async function describeVariant(cid, vid, btn) {
     if (!c.appearance && !c.description) throw new Error(`Bitte zuerst ${c.name} beschreiben oder analysieren lassen.`);
     const appearance = await askClaude({
       title: `${c.name} (${v.label}) beschreiben`,
-      intro: 'Claude leitet aus dem Grund-Design die neue Version ab – erkennbar dieselbe Figur, aber angepasst.',
+      intro: 'Die KI leitet aus dem Grund-Design die neue Version ab – erkennbar dieselbe Figur, aber angepasst.',
       api: () => claude.describeVariant(state.project, c, v.label),
       manualPrompt: () => claude.manualVariantPrompt(state.project, c, v.label),
     });
@@ -546,7 +559,7 @@ function variantCard(c, v) {
       }) }, '×'),
     ),
     thumbs(v.images || [], (img) => upd((vv) => { vv.images = vv.images.filter((i) => i !== img); }), (imgs) => upd((vv) => { vv.images = [...(vv.images || []), ...imgs]; })),
-    el('textarea', { value: v.appearance, placeholder: 'Design dieser Version (Englisch) – „✨ Beschreiben“ lässt Claude sie aus dem Grund-Design ableiten.', onchange: (e) => guarded(null, () => mutate((pp) => { findChar(pp, c.id).variants.find((x) => x.id === v.id).appearance = e.target.value; }, { rerender: false })) }),
+    el('textarea', { value: v.appearance, placeholder: 'Design dieser Version (Englisch) – „✨ Beschreiben“ lässt die KI sie aus dem Grund-Design ableiten.', onchange: (e) => guarded(null, () => mutate((pp) => { findChar(pp, c.id).variants.find((x) => x.id === v.id).appearance = e.target.value; }, { rerender: false })) }),
     el('div', { class: 'row', style: 'margin-top:6px' },
       el('button', { class: 'small secondary', onclick: (e) => describeVariant(c.id, v.id, e.target) }, '✨ Beschreiben'),
       el('button', { class: 'small', onclick: (e) => drawCharacter(e.target, c.id, v.id) }, '🎨 Bild zeichnen'),
@@ -570,7 +583,7 @@ function characterCard(c) {
     el('label', {}, 'Beschreibung (deine Notizen)'),
     el('textarea', { value: c.description, onchange: save('description') }),
     el('label', { style: 'margin-top:10px' }, 'Visuelles Design-Datenblatt (für die Bild-KI, Englisch)'),
-    el('textarea', { value: c.appearance, onchange: save('appearance'), placeholder: 'Von Claude aus den Beispielbildern erzeugen lassen – oder selbst schreiben. Daraus kann die App auch ein Bild zeichnen.' }),
+    el('textarea', { value: c.appearance, onchange: save('appearance'), placeholder: 'Von der KI aus den Beispielbildern erzeugen lassen – oder selbst schreiben. Daraus kann die App auch ein Bild zeichnen.' }),
     el('div', { class: 'row', style: 'margin-top:10px' },
       c.images.length ? el('button', { class: 'secondary', onclick: (e) => analyze(c.id, e.target) }, '✨ Aus Bildern analysieren') : null,
       el('button', { onclick: (e) => drawCharacter(e.target, c.id) }, '🎨 Bild aus Beschreibung'),
@@ -610,7 +623,7 @@ async function downloadPng(build, filename) {
 }
 
 async function manualImagePrompt(title, prompt) {
-  const answer = await chatBridge({ title, intro: 'Claude entwirft das Motiv, danach zeichnet der Bildgenerator es.', prompt, answerLabel: 'Bild zeichnen', validate: cleanAnswer });
+  const answer = await chatBridge({ title, intro: 'Die KI entwirft das Motiv, danach zeichnet der Bildgenerator es.', prompt, answerLabel: 'Bild zeichnen', validate: cleanAnswer });
   return answer ? { prompt: answer } : null;
 }
 
@@ -626,7 +639,7 @@ function viewChapter(cid) {
     if (key === 'story' && tipBefore !== showUniverseTip(store.findChapter(state.project, cid))) render();
     else renderNav();
   });
-  const story = el('textarea', { class: 'story', value: ch.story, placeholder: 'Schreibe hier die Handlung des Kapitels – als Fließtext, Stichpunkte oder Drehbuch mit Dialogen. Claude teilt sie in Seiten und Panels auf.', onchange: save('story') });
+  const story = el('textarea', { class: 'story', value: ch.story, placeholder: 'Schreibe hier die Handlung des Kapitels – als Fließtext, Stichpunkte oder Drehbuch mit Dialogen. Die KI teilt sie in Seiten und Panels auf.', onchange: save('story') });
   const missing = ch.pages.reduce((n, pg) => n + pg.panels.filter((x) => !x.image).length, 0);
 
   return [
@@ -648,8 +661,8 @@ function viewChapter(cid) {
           } else {
             const project = await store.loadProject(pid);
             const pages = await chatBridge({
-              title: 'Seiten mit Claude planen',
-              intro: 'Claude teilt deine Story in Seiten und Panels auf und schreibt die Sprechblasentexte.',
+              title: 'Seiten mit KI planen',
+              intro: 'Die KI teilt deine Story in Seiten und Panels auf und schreibt die Sprechblasentexte.',
               prompt: claude.manualPlanPrompt(project, store.findChapter(project, cid)),
               answerLabel: 'Seiten übernehmen',
               validate: parsePlanAnswer,
@@ -695,8 +708,8 @@ function viewChapter(cid) {
 
 function chapterTitleCard(ch) {
   const pid = state.project.id;
-  const idea = el('textarea', { placeholder: 'Idee für das Kapitelbild (optional) – sonst entwirft Claude ein Motiv aus der Story.' });
-  const prompt = el('textarea', { value: ch.titleImage?.prompt || '', placeholder: 'Bild-Prompt (Englisch) – wird von Claude erzeugt, kann angepasst werden.' });
+  const idea = el('textarea', { placeholder: 'Idee für das Kapitelbild (optional) – sonst entwirft die KI ein Motiv aus der Story.' });
+  const prompt = el('textarea', { value: ch.titleImage?.prompt || '', placeholder: 'Bild-Prompt (Englisch) – wird von der KI erzeugt, kann angepasst werden.' });
   const build = (href) => chapterTitleSvg(state.project, ch, href);
   return el('div', { class: 'card title-card' },
     ch.titleImage?.image ? svgPreview(build) : el('div', { class: 'preview placeholder' }, 'Kein Kapitelbild'),

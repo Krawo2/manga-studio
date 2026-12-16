@@ -1,5 +1,5 @@
 // Prüft und bereinigt eine Seitenplanung – egal ob sie von der API kommt
-// oder als Chat-Antwort aus claude.ai eingefügt wurde.
+// oder als Chat-Antwort aus einem KI-Chat eingefügt wurde.
 import { SHOTS } from './presets.js';
 
 const KINDS = ['speech', 'thought', 'shout', 'narration', 'sfx'];
@@ -28,7 +28,7 @@ export function normalizePages(pages) {
 // Nachsicht bei typischen Fehlern (Anführungszeichen, Kommas am Ende).
 export function extractJson(text) {
   const raw = String(text || '').trim();
-  if (!raw) throw new Error('Bitte zuerst Claudes Antwort einfügen.');
+  if (!raw) throw new Error('Bitte zuerst die Antwort der KI einfügen.');
   const block = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
   let json = block ? block[1] : raw;
   const start = json.indexOf('{');
@@ -40,7 +40,7 @@ export function extractJson(text) {
       return JSON.parse(candidate);
     } catch { /* nächste Variante */ }
   }
-  throw new Error('Die Antwort ist kein gültiges JSON – vermutlich wurde sie abgeschnitten. Bitte Claude im Chat „Bitte die komplette JSON-Antwort noch einmal“ schreiben, oder weniger Seiten anfordern.');
+  throw new Error('Die Antwort ist kein gültiges JSON – vermutlich wurde sie abgeschnitten. Bitte im Chat „Bitte die komplette JSON-Antwort noch einmal“ schreiben, oder weniger Seiten anfordern.');
 }
 
 export function parsePlanAnswer(text) {

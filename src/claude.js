@@ -1,8 +1,11 @@
-// Alles, was Claude erledigt: Charakteranalyse, Seiten-/Panelplanung, Cover-Prompts.
-// Der API-Schlüssel bleibt in diesem Browser (localStorage) und geht nur an api.anthropic.com.
+// Alles, was die Text-KI erledigt: Charakteranalyse, Seiten-/Panelplanung, Cover-Prompts.
+// Zwei Anbieter: Google Gemini (kostenloser Schlüssel, keine Kreditkarte) oder Claude.
+// Schlüssel bleiben in diesem Browser (localStorage) und gehen nur an den jeweiligen Anbieter.
+// Ohne Schlüssel nutzt die App den Kopierweg über einen beliebigen KI-Chat.
 import Anthropic from '@anthropic-ai/sdk';
 import { STYLES, COLOR_MODES, SHOTS } from './presets.js';
-import { loadSettings } from './store.js';
+import { loadSettings, saveSettings } from './store.js';
+import { extractJson } from './plan.js';
 import { blobToBase64 } from './render.js';
 import { castList } from './cast.js';
 
@@ -20,10 +23,102 @@ function getClient() {
   return client;
 }
 
-export const isConfigured = () => Boolean(loadSettings().anthropicKey);
+// Welche Text-KI läuft automatisch? Gemini hat Vorrang, weil kostenlos.
+export function textProvider() {
+  const s = loadSettings();
+  if (s.geminiKey) return 'gemini';
+  if (s.anthropicKey) return 'claude';
+  return null;
+}
+export const isConfigured = () => Boolean(textProvider());
+export const providerName = () => ({ gemini: 'Gemini', claude: 'Claude' }[textProvider()] || 'die KI');
+
+// --- Google Gemini ------------------------------------------------------------
+const GEMINI_API = 'https://generativelanguage.googleapis.com/v1beta';
+const geminiHeaders = () => ({ 'x-goog-api-key': loadSettings().geminiKey, 'Content-Type': 'application/json' });
+
+// Bestes verfügbares „Flash“-Modell finden, falls das eingestellte nicht (mehr) existiert.
+async function pickGeminiModel(exclude) {
+  const res = await fetch(`${GEMINI_API}/models?pageSize=200`, { headers: geminiHeaders() });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(geminiError(res.status, json));
+  const ver = (n) => parseFloat((n.match(/gemini-(\d+(?:\.\d+)?)/) || [])[1] || 0);
+  const names = (json.models || [])
+    .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
+    .map((m) => m.name.replace(/^models\//, ''))
+    .filter((n) => /^gemini-[\d.]+-flash/.test(n) && !/image|tts|audio|live|embedding|exp/.test(n) && n !== exclude);
+  names.sort((a, b) => ver(b) - ver(a) || (/lite/.test(a) - /lite/.test(b)) || (/preview/.test(a) - /preview/.test(b)));
+  if (!names.length) throw new Error('Gemini: Kein passendes Modell gefunden.');
+  return names[0];
+}
+
+function geminiError(status, json) {
+  const msg = json?.error?.message || `HTTP ${status}`;
+  if (status === 429) return 'Gemini: Das kostenlose Tageslimit ist erreicht (oder zu viele Anfragen pro Minute). Warte kurz bzw. bis morgen – es kostet nie etwas. Solange geht es über „Prompt kopieren“ mit einem KI-Chat.';
+  if (status === 400 && /api key/i.test(msg)) return 'Gemini: Der Schlüssel ist ungültig. Bitte unter „API-Schlüssel“ prüfen.';
+  if (status === 403) return `Gemini: Zugriff verweigert (${msg}). Ist der Schlüssel richtig kopiert?`;
+  return `Gemini-Fehler: ${msg}`;
+}
+
+const toGeminiParts = (content) => content.map((b) => (b.type === 'image'
+  ? { inline_data: { mime_type: b.source.media_type, data: b.source.data } }
+  : { text: b.text }));
+
+async function askGemini({ system, content, schema, maxTokens }) {
+  const settings = loadSettings();
+  let model = settings.geminiModel || 'gemini-2.5-flash';
+  const body = (withSchema) => ({
+    systemInstruction: { parts: [{ text: system }] },
+    contents: [{ role: 'user', parts: toGeminiParts(content) }],
+    generationConfig: {
+      maxOutputTokens: Math.max(maxTokens, 8192),
+      ...(schema ? { responseMimeType: 'application/json', ...(withSchema ? { responseJsonSchema: schema } : {}) } : {}),
+    },
+  });
+  let withSchema = Boolean(schema);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    let res;
+    try {
+      res = await fetch(`${GEMINI_API}/models/${encodeURIComponent(model)}:generateContent`, { method: 'POST', headers: geminiHeaders(), body: JSON.stringify(body(withSchema)) });
+    } catch {
+      throw new Error('Gemini nicht erreichbar. Bist du online?');
+    }
+    const json = await res.json().catch(() => ({}));
+    if (res.status === 404) {
+      // Modell gibt es nicht (mehr) → neuestes Flash-Modell suchen und merken
+      model = await pickGeminiModel(model);
+      const s = loadSettings(); s.geminiModel = model; saveSettings(s);
+      continue;
+    }
+    if (res.status === 400 && withSchema && /schema|responseJsonSchema/i.test(json?.error?.message || '')) {
+      withSchema = false; // ältere Modelle: Schema steht ohnehin auch im Prompt
+      continue;
+    }
+    if (res.status === 503 && attempt < 3) { await new Promise((r) => setTimeout(r, 2000 * (attempt + 1))); continue; }
+    if (!res.ok) throw new Error(geminiError(res.status, json));
+    if (json.promptFeedback?.blockReason) throw new Error(`Gemini hat die Anfrage blockiert (${json.promptFeedback.blockReason}). Formuliere die Story etwas anders.`);
+    const cand = json.candidates?.[0];
+    if (cand?.finishReason === 'SAFETY' || cand?.finishReason === 'PROHIBITED_CONTENT') throw new Error('Gemini hat die Antwort aus Sicherheitsgründen blockiert. Formuliere die Story etwas anders.');
+    if (cand?.finishReason === 'MAX_TOKENS') throw new Error('Antwort wurde abgeschnitten (zu lang). Bitte Kapitel kürzen oder weniger Seiten anfordern.');
+    const text = (cand?.content?.parts || []).filter((p) => !p.thought && p.text).map((p) => p.text).join('');
+    if (!text.trim()) throw new Error('Gemini hat eine leere Antwort geliefert – bitte noch einmal versuchen.');
+    if (!schema) return text.trim();
+    try {
+      return extractJson(text);
+    } catch {
+      throw new Error('Gemini hat kein gültiges JSON geliefert – bitte noch einmal versuchen.');
+    }
+  }
+  throw new Error('Gemini: Kein passendes Modell erreichbar.');
+}
 
 // Ein Aufruf mit serverseitigem Fallback bei Ablehnungen (refusal) und optionalem JSON-Schema.
 async function ask({ system, content, schema, effort = 'medium', maxTokens = 16000 }) {
+  if (textProvider() === 'gemini') {
+    // Gemini kennt kein Ausgabe-Schema bei allen Modellen → Schema zusätzlich in den Prompt
+    const withSchema = schema ? [...content, { type: 'text', text: `\nAnswer with JSON only, matching this JSON schema:\n${JSON.stringify(schema)}` }] : content;
+    return askGemini({ system, content: withSchema, schema, maxTokens });
+  }
   // Streaming verhindert HTTP-Timeouts bei langen Planungen; wir brauchen nur das Endergebnis.
   const response = await getClient().beta.messages.stream({
     model: MODEL,

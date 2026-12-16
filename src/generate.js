@@ -76,7 +76,7 @@ async function renderImage(project, { prompt, characters, width, height, seedTex
 // --- Kapitel planen -------------------------------------------------------
 
 export async function planChapter(projectId, chapterId, progress = noop) {
-  progress({ message: 'Claude plant Seiten und Panels…', total: 1 });
+  progress({ message: 'Die KI plant Seiten und Panels…', total: 1 });
   const project = await loadProject(projectId);
   const chapter = findChapter(project, chapterId);
   if (!chapter.story?.trim()) throw new Error('Das Kapitel hat noch keinen Story-Text.');
@@ -85,7 +85,7 @@ export async function planChapter(projectId, chapterId, progress = noop) {
   progress({ done: 1, message: `${plannedPages.length} Seiten geplant` });
 }
 
-// Übernimmt eine Planung (von der API oder aus dem claude.ai-Chat) ins Kapitel.
+// Übernimmt eine Planung (von der API oder aus einem KI-Chat) ins Kapitel.
 export async function applyPlan(projectId, chapterId, plannedPages) {
   const pages = normalizePages(plannedPages);
   await updateProject(projectId, (p) => {
@@ -154,7 +154,7 @@ export async function generateCover(projectId, kind, { idea, prompt: givenPrompt
   const project = await loadProject(projectId);
   let prompt = givenPrompt?.trim();
   if (!prompt) {
-    progress({ message: 'Claude entwirft das Motiv…' });
+    progress({ message: 'Die KI entwirft das Motiv…' });
     prompt = await claude.coverPrompt(project, kind, null, idea);
   }
   progress({ message: 'Bild wird gezeichnet…' });
@@ -169,7 +169,7 @@ export async function generateChapterTitle(projectId, chapterId, { idea, prompt:
   const chapter = findChapter(project, chapterId);
   let prompt = givenPrompt?.trim();
   if (!prompt) {
-    progress({ message: 'Claude entwirft das Kapitelbild…' });
+    progress({ message: 'Die KI entwirft das Kapitelbild…' });
     prompt = await claude.coverPrompt(project, 'chapter', chapter, idea);
   }
   progress({ message: 'Bild wird gezeichnet…' });
