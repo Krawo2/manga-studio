@@ -16,6 +16,7 @@ Sie läuft komplett im Browser und wird über GitHub Pages veröffentlicht. Es g
 - **Story von Hand**: Die KI teilt sie in Seiten (1–6 Panels), Kameraeinstellungen und Dialoge auf. Alles bleibt editierbar, auch Layouts (13 Vorlagen), Sprechblasenarten und die Reihenfolge. Jedes Panel kann einzeln neu gezeichnet werden.
 - **Zeichenstile**: Shōnen, Shōjo, Seinen, Gekiga, Chibi, Retro, Bleistift, Webtoon. **Kolorierung**: Schwarz-Weiß mit Rasterfolie, Graustufen, Farbe, Aquarell. **Leserichtung**: japanisch oder westlich.
 - **Cover**: Frontcover, Farbseite/Coverpage, Rückseite mit Klappentext und ein Titelbild pro Kapitel.
+- **Bilder groß ansehen**: Tippen auf ein Bild (Figuren, Seiten, Cover, Kapitelbilder) öffnet es bildschirmfüllend. Erneut tippen zoomt hinein, wischen blättert, ✕ oder die Zurück-Taste schließt.
 - **Export**: einzelne Seiten als PNG oder der ganze Band als PDF (B5). **Sicherung**: das Projekt inklusive Bilder als JSON-Datei, auch zum Übertragen auf ein anderes Gerät.
 
 ## Kostenlose Bilder mit AI Horde
@@ -84,6 +85,7 @@ src/main.js            Oberfläche
 src/claude.js          Text-KI (Gemini oder Claude): Charakteranalyse, Versionen, Universum, Kapitelplanung (JSON-Schema), Cover-Motive
 src/cast.js            Figuren und ihre Versionen (Namen, Referenzbilder)
 src/background.js      Hintergrund-Modus fürs Handy, Benachrichtigungen
+src/lightbox.js        Bildbetrachter (Bilder groß ansehen, zoomen, blättern)
 src/imageProviders.js  Bildgeneratoren (Platzhalter, AI Horde, OpenAI, Stable Diffusion)
 src/generate.js        Generierungs-Pipeline
 src/compose.js         Seiten/Cover als SVG: Panels, Rahmen, Sprechblasen, Titel

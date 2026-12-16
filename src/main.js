@@ -11,6 +11,7 @@ import { exportPdf, pageNumber } from './export.js';
 import { parsePlanAnswer, parseUniverseAnswer, normalizeUniverse } from './plan.js';
 import { castList, renameInPanels, VARIANT_PRESETS } from './cast.js';
 import { keepAlive, backgroundStatus, notify, registerServiceWorker } from './background.js';
+import { initLightbox } from './lightbox.js';
 
 const state = { project: null, view: 'settings' };
 const $ = (s) => document.querySelector(s);
@@ -895,6 +896,7 @@ $('#importBtn').addEventListener('click', () => $('#importFile').click());
 
 navigator.storage?.persist?.(); // Browser bitten, die Daten nicht automatisch zu löschen
 registerServiceWorker();
+initLightbox();
 await loadProjects();
 
 // Hat Android die App zwischendurch beendet? Dann offene AI-Horde-Aufträge abholen.

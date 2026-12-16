@@ -141,3 +141,29 @@ input.variant-label { width: 9em; padding: 4px 8px; }
 label.pick { display: flex; gap: 8px; align-items: flex-start; font-weight: 400; margin: 6px 0; line-height: 1.4; }
 label.pick input { width: auto; margin-top: 3px; }
 .card.tip { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: #fff7e6; border-color: #f0d9a8; }
+
+/* --- Bildbetrachter ------------------------------------------------------- */
+.thumb img, .preview svg, img.zoomable { cursor: zoom-in; }
+body.lb-open { overflow: hidden; }
+.lightbox { position: fixed; inset: 0; z-index: 1000; background: rgba(12, 12, 12, 0.985); }
+.lb-stage { position: absolute; inset: 0; overflow: auto; display: grid; place-items: center; padding: 48px 12px; box-sizing: border-box; }
+.lb-stage > img, .lb-stage > svg { max-width: 100%; max-height: calc(100vh - 96px); max-height: calc(100dvh - 96px); width: auto; height: auto; object-fit: contain; cursor: zoom-in; background: #fff; box-shadow: 0 8px 40px rgba(0, 0, 0, 0.5); }
+.lb-stage > svg { width: 100%; height: calc(100dvh - 96px); background: transparent; box-shadow: none; }
+.lb-stage.zoomed { display: block; padding: 0; }
+.lb-stage.zoomed > img, .lb-stage.zoomed > svg { max-width: none; max-height: none; width: 250%; height: auto; cursor: zoom-out; }
+.lightbox button { position: absolute; background: rgba(40, 40, 40, 0.85); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25); color: #fff; border: 0; border-radius: 999px; font-size: 26px; line-height: 1; width: 48px; height: 48px; padding: 0; display: grid; place-items: center; }
+.lightbox button:hover { background: rgba(70, 70, 70, 0.95); }
+.lightbox button[hidden] { display: none; }
+
+.lb-close { top: 10px; right: 10px; z-index: 2; }
+.lb-prev { left: 10px; top: 50%; transform: translateY(-50%); font-size: 36px; }
+.lb-next { right: 10px; top: 50%; transform: translateY(-50%); font-size: 36px; }
+.lb-count { position: absolute; top: 22px; left: 0; right: 0; text-align: center; color: #ddd; font-size: 14px; pointer-events: none; }
+@media (max-width: 760px) {
+  .lb-stage { padding: 60px 8px 84px; }
+  .lb-stage > img, .lb-stage > svg { max-height: calc(100dvh - 150px); }
+  .lb-stage > svg { height: calc(100dvh - 150px); }
+  .lb-prev, .lb-next { top: auto; bottom: 16px; transform: none; }
+  .lb-prev { left: calc(50% - 64px); }
+  .lb-next { right: calc(50% - 64px); }
+}
